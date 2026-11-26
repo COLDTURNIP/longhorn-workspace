@@ -8,7 +8,7 @@ description: >
 metadata:
   applies-to: longhorn-manager, longhorn-engine, longhorn-instance-manager, longhorn-share-manager, backing-image-manager, longhorn-spdk-engine, cli, shared helper repos
   excludes: csi-* repos unless their own Makefile says otherwise
-  version: "2.1"
+  version: "2.2"
 ---
 
 # Longhorn Build System
@@ -177,6 +177,26 @@ docker buildx ls
 make validate
 make test
 ```
+
+## longhorn-engine Integration Tests Without iscsiadm
+
+`make integration-test` in longhorn-engine uses the machine's iscsiadm and
+iscsid, so on a host without them every iSCSI frontend test fails. Run the
+target in a VM of the Incus test cluster (`skill://incus-test-cluster`):
+
+```bash
+bash scripts/engine-integration-test.sh [--vm <name>] [<checkout>] [-- <tox args>]
+```
+
+- It builds from the checkout as it is on disk, without ignored files; `make
+  integration-test` would copy a stale `bin/longhorn` into the image and test
+  that instead of the source. The checkout is never written.
+- `tox.ini` ends the pytest command with `--exitfirst`. For a whole-suite
+  result pass `-- -x 'testenv.commands=py.test core data instance --durations=20'`;
+  for selected tests pass `-- -e py3 -- -k <expr>`.
+- Exit status is the test command's; 125 means the tests did not run. Search
+  the file named by `Full log:` with `grep`.
+- `--help` gives the default VM, the cleanup, and what stays behind.
 
 ## Agent Verification Rules
 

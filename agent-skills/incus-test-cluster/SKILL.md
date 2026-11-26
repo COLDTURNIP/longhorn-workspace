@@ -71,6 +71,7 @@ or `storage_network`, or switching `longhorn` between a release and
 | One command | `incus exec local:lh-incus-worker1 -- systemctl status k3s-agent` |
 | Make a worker NotReady without killing Longhorn | `incus exec local:lh-incus-worker1 -- systemctl stop k3s-agent` |
 | Copy files | `incus file push ./x.tar local:lh-incus-worker1/tmp/` or `incus file pull` |
+| longhorn-engine integration tests (need iscsiadm) | `bash scripts/engine-integration-test.sh`; see `skill://longhorn-build-system` |
 | Boot log when the guest agent is down | `incus console local:lh-incus-worker1 --show-log` |
 | VM state | `incus list local:` |
 
