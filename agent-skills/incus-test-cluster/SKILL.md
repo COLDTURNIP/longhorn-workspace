@@ -90,6 +90,14 @@ an image in no registry needs an archive from `docker save` or `podman save`.
   `image_archives`, then run `mise run provision`. Provisioning imports the
   archives on every node and sets every reference, including the
   `longhorn-manager` DaemonSet arguments. Ask before editing `cluster.yml`.
+- Patched longhorn-manager with new CRD fields: set `longhorn_crds` in
+  `cluster.yml` to the regenerated `deploy/longhorn.yaml` (or a `crds.yaml`)
+  and run `mise run provision` before creating volumes. Every provision then
+  applies its longhorn.io CRDs, so do not apply CRDs by hand: a hand-applied
+  CRD is replaced by the next provision and its new fields are pruned.
+  `verify` prints `Custom Longhorn CRDs in effect` or a WARNING naming the
+  CRDs that differ; remove the key and provision to return to the stock CRDs.
+  Ask before editing `cluster.yml`.
 - Any other image, or a quick experiment: for each VM, `incus file push` the
   archive to `/tmp` and run `incus exec local:<vm> -- k3s ctr images import
   /tmp/<archive>`. `k3s ctr` uses the `k8s.io` namespace that kubelet reads.

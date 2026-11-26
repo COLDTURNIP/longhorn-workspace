@@ -54,16 +54,47 @@ The arrows include integration and release impact. The current downstream
 3. MUST coordinate a consumable upstream version and each confirmed
    downstream `go.mod` version update. Update `go.sum` and vendored content
    according to that repo's established module workflow.
-4. Temporary local filesystem `replace` directives MAY support development.
-   MUST remove them before finalizing the change, then run `go mod tidy` and
-   verify the resulting `go.mod` and `go.sum`. Preserve intentional
-   module-to-module replacements.
+4. To build against a sibling change that has no published version yet, follow
+   "Unpublished Sibling Dependencies" below. MUST remove such `replace`
+   directives before finalizing the change, then run `go mod tidy` and verify
+   the resulting `go.mod` and `go.sum`. Preserve intentional module-to-module
+   replacements.
 5. For CSI sidecar or other centrally tracked external version changes, MUST
    update `repo/dep-versions/versions.json`; inspect the file for the current
    key and schema rather than caching version values here.
 6. MUST report confirmed consumers requiring version bumps and likely
    dependents checked without a bump, including the reason. Verify every
    affected repo through its own Makefile as described below.
+
+## Unpublished Sibling Dependencies
+
+A change that spans repositories (for example sparse-tools, types, engine,
+instance-manager, manager) has to build downstream before the upstream part is
+published.
+
+- Keep the dependency change in its own commit, directly below the feature
+  commit: `build(deps): DO NOT MERGE - vendor local <siblings>`. It holds the
+  `go.mod` `replace` directives and the regenerated `go.sum` and `vendor/`
+  (`go mod tidy`, `go mod vendor`), and its message names the exact sibling
+  commits. The feature commit carries no `vendor/` or `replace` change. The
+  build runs in a container that sees only `vendor/`, so a `replace` without
+  the vendored result does not build.
+- Default, one writer working through the repositories in order:
+  `replace github.com/longhorn/<repo> => ../<repo>`. The path points at the
+  sibling's working tree, so vendor only when that tree is at the commit you
+  mean, and vendor again after the sibling changes.
+- Pin a commit instead when the sibling's working tree cannot be relied on:
+  another writer is changing it, or you need a commit below its top. Push the
+  sibling to `origin` on the bookmark `<key>-integration`
+  (`jj git push --remote origin --bookmark <key>-integration`) and replace
+  with the fork's pseudo-version:
+  `replace github.com/longhorn/<repo> => github.com/<fork-owner>/<fork-repo> v0.0.0-<UTC time>-<12-char sha>`
+  (`go list -m <fork module>@<sha>` prints it). `repo/AGENTS.md` holds the
+  rules for that bookmark, including the exception for security fixes: read
+  it before the first push.
+- Before publication, in dependency order, replace each `DO NOT MERGE` commit
+  with the real version bump of the published sibling, and check that no
+  `replace` to a sibling path or a fork is left.
 
 ## Current Native Pattern
 
