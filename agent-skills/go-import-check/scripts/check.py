@@ -38,24 +38,64 @@ def eligible_go_file(path: str) -> bool:
     )
 
 
-def changed_go_files(repo: Path) -> list[str]:
-    has_head = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--verify", "HEAD"],
-        stdout=subprocess.DEVNULL,
+UPSTREAM_REFS = (
+    "refs/remotes/upstream/HEAD",
+    "refs/remotes/upstream/master",
+    "refs/remotes/upstream/main",
+    "refs/remotes/origin/HEAD",
+)
+
+
+def git_ok(repo: Path, *args: str) -> str | None:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-    ).returncode == 0
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def diff_base(repo: Path, requested: str | None) -> tuple[str | None, str]:
+    """Return the commit to diff against and a label for it.
+
+    Committed work counts as changed: the base is the merge base of HEAD with
+    the upstream default branch, not HEAD. A jj working copy is usually an
+    empty change on top of committed work, so a diff against HEAD sees nothing.
+    """
+    if git_ok(repo, "rev-parse", "--verify", "HEAD") is None:
+        return None, "no commits"
+    if requested:
+        base = git_ok(repo, "merge-base", "HEAD", requested)
+        if base is None:
+            raise RuntimeError(f"{repo.name}: cannot resolve base {requested!r}")
+        return base, requested
+    for ref in UPSTREAM_REFS:
+        base = git_ok(repo, "merge-base", "HEAD", ref)
+        if base is not None:
+            return base, ref.removeprefix("refs/remotes/")
+    print(
+        f"go-import-check: {repo.name}: no upstream ref found; "
+        "checking uncommitted files only (pass --base to name one)",
+        file=sys.stderr,
+    )
+    return "HEAD", "HEAD"
+
+
+def changed_go_files(repo: Path, requested_base: str | None) -> tuple[list[str], str]:
+    base, label = diff_base(repo, requested_base)
     changed = (
         git_lines(
             repo,
             "diff",
             "--diff-filter=ACM",
             "--name-only",
-            "HEAD",
+            base,
             "--",
             "*.go",
             ":!vendor/**",
         )
-        if has_head
+        if base is not None
         else set()
     )
     untracked = git_lines(
@@ -67,7 +107,8 @@ def changed_go_files(repo: Path) -> list[str]:
         "*.go",
         ":!vendor/**",
     )
-    return sorted(path for path in changed | untracked if eligible_go_file(path))
+    files = sorted(path for path in changed | untracked if eligible_go_file(path))
+    return files, label
 
 
 def repository_paths(root: Path, requested: list[str]) -> list[Path]:
@@ -92,7 +133,7 @@ def check_repository(checker: Path, repo: Path, files: list[str]) -> bool:
     if not files:
         return True
 
-    print(f"Checking repo/{relative_repo}: {len(files)} Go file(s)")
+    print(f"Checking {relative_repo}: {len(files)} Go file(s)")
     result = subprocess.run(
         [sys.executable, str(checker)],
         cwd=repo,
@@ -107,6 +148,12 @@ def main() -> int:
         description="Check changed Go imports in Longhorn workspace repositories."
     )
     parser.add_argument("repositories", nargs="*", help="repo/* paths to check")
+    parser.add_argument(
+        "--base",
+        help="revision to diff against (default: merge base with the upstream "
+        "default branch); committed, uncommitted and untracked files since it "
+        "are checked",
+    )
     args = parser.parse_args()
 
     try:
@@ -121,8 +168,10 @@ def main() -> int:
         for repo in repository_paths(root, args.repositories):
             if not (repo / "go.mod").is_file() or not (repo / ".git").exists():
                 raise RuntimeError(f"not a Go repository: {repo}")
-            files = changed_go_files(repo)
+            files, base_label = changed_go_files(repo, args.base)
             if not files:
+                if args.repositories:
+                    print(f"{repo.name}: no changed Go files since {base_label}")
                 continue
             checked_repositories += 1
             checked_files += len(files)

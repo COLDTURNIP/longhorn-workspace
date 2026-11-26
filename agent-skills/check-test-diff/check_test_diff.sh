@@ -3,7 +3,7 @@ set -euo pipefail
 
 # check_test_diff.sh
 # Guard script to prevent accidental deletion or large removals of *_test.go files
-# Usage: check_test_diff.sh [--repo <path>] | [-C <path>]
+# Usage: check_test_diff.sh [--repo <path> | -C <path>] [--upstream [--base <ref>]]
 resolve_script_dir() {
   local source_path=${BASH_SOURCE[0]} source_dir target
   while [ -h "$source_path" ]; do
@@ -30,11 +30,20 @@ cd "$WORKSPACE_ROOT"
 
 
 repo=""
+upstream=false
+upstream_base=""
 
 usage(){
   cat <<EOF
-Usage: $0 [--repo <path>] | [-C <path>]
+Usage: $0 [--repo <path> | -C <path>] [--upstream [--base <ref>]]
 
+With --upstream: lists every test file that exists on the upstream default
+branch (or on --base <ref>) and has lines changed or removed since then,
+committed or not. Exits with status 1 if there is any: such a change touches
+an existing test case and needs the user's explicit approval. Test files that
+only gained lines are listed for information and do not fail the check.
+
+Without --upstream:
 Runs git diff against HEAD in the current repository (or the one given by --repo / -C).
 Exits with status 1 if any *_test.go file is deleted, or if any *_test.go file
 has more than 100 deleted lines in the diff. Otherwise exits 0.
@@ -52,6 +61,20 @@ if [ "$#" -gt 0 ]; then
           exit 2
         fi
         repo="$1"
+        shift
+        ;;
+      --upstream)
+        upstream=true
+        shift
+        ;;
+      --base)
+        shift
+        if [ "$#" -eq 0 ]; then
+          echo "Error: missing ref for --base" >&2
+          usage
+          exit 2
+        fi
+        upstream_base="$1"
         shift
         ;;
       -h|--help)
@@ -79,6 +102,65 @@ if [ -n "$repo" ]; then
     exit 2
   fi
   git_cmd+=( -C "$repo" )
+fi
+
+# Upstream mode: an "existing test case" is one that is on the upstream default
+# branch. Compare the working tree (committed and uncommitted work) with the
+# merge base, so that a jj working copy that is an empty change still shows the
+# committed work below it.
+if [ "$upstream" = true ]; then
+  base_ref=$upstream_base
+  if [ -z "$base_ref" ]; then
+    for candidate in refs/remotes/upstream/HEAD refs/remotes/upstream/master \
+      refs/remotes/upstream/main refs/remotes/origin/HEAD; do
+      if "${git_cmd[@]}" rev-parse -q --verify "$candidate" >/dev/null 2>&1; then
+        base_ref=$candidate
+        break
+      fi
+    done
+  fi
+  if [ -z "$base_ref" ]; then
+    echo "Error: no upstream ref found; name one with --base <ref>" >&2
+    exit 2
+  fi
+  if ! base=$("${git_cmd[@]}" merge-base HEAD "$base_ref" 2>/dev/null); then
+    echo "Error: cannot find the merge base of HEAD and '$base_ref'" >&2
+    exit 2
+  fi
+
+  declare -a touched=() grown=()
+  while IFS=$'\t' read -r added deleted path; do
+    [ -n "$path" ] || continue
+    if [ "$deleted" = "-" ] || [ "$deleted" -gt 0 ]; then
+      if [ -e "${repo:-.}/$path" ]; then
+        touched+=("$path (-$deleted +$added)")
+      else
+        touched+=("$path (deleted)")
+      fi
+    else
+      grown+=("$path (+$added)")
+    fi
+  done < <("${git_cmd[@]}" diff --numstat --no-renames --diff-filter=MD "$base" -- \
+    ':(glob)**/*_test.go' ':(glob)**/test_*.py' ':(glob)**/*_test.py' \
+    ':(exclude)vendor' 2>/dev/null || true)
+
+  if [ "${#grown[@]}" -gt 0 ]; then
+    echo "Upstream test files that only gained lines since ${base_ref#refs/remotes/} (new cases are fine;"
+    echo "lines added inside an existing case or a shared fixture still need approval):"
+    for entry in "${grown[@]}"; do
+      echo "  - $entry"
+    done
+  fi
+  if [ "${#touched[@]}" -gt 0 ]; then
+    echo "Error: upstream test files with changed or removed lines since ${base_ref#refs/remotes/}:" >&2
+    for entry in "${touched[@]}"; do
+      echo "  - $entry" >&2
+    done
+    echo "Each change to an existing test case needs the user's explicit approval for that case." >&2
+    exit 1
+  fi
+  echo "OK: no upstream test file has changed or removed lines since ${base_ref#refs/remotes/}"
+  exit 0
 fi
 
 # jj-first: use jj diff when available and no explicit --repo was given.
