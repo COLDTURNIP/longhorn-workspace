@@ -259,10 +259,22 @@ losetup --list --noheadings --output NAME,BACK-FILE 2>/dev/null | grep -E -- "'"
     echo "loop device left over: $device ($backing)"
     losetup --detach "$device" || true
   done
-# The tests discover their targets at the container address.
-if [ -n "$portal" ] && iscsiadm -m discoverydb 2>/dev/null | grep -q -F "$portal:3260 via sendtargets"; then
-  iscsiadm -m discoverydb -t sendtargets -p "$portal:3260" -o delete || true
+# The tests discover their targets at the container address. An exited
+# container no longer reports its address, so also drop every sendtargets
+# record inside the docker bridge subnet: only test containers live there.
+bridge_prefix=
+if command -v docker >/dev/null 2>&1; then
+  bridge_subnet=$(docker network inspect bridge --format "{{range .IPAM.Config}}{{.Subnet}}{{end}}" 2>/dev/null || true)
+  case "$bridge_subnet" in
+    *.*.0.0/16) bridge_prefix="${bridge_subnet%.0.0/16}." ;;
+  esac
 fi
+iscsiadm -m discoverydb 2>/dev/null | grep -F " via sendtargets" | cut -d" " -f1 | while read -r record; do
+  address=${record%:*}
+  if [ "$address" = "$portal" ] || { [ -n "$bridge_prefix" ] && [ "${address#"$bridge_prefix"}" != "$address" ]; }; then
+    iscsiadm -m discoverydb -t sendtargets -p "$record" -o delete || true
+  fi
+done
 # Mount points the tests create in the VM through /host/tmp and nsenter.
 for dir in '"$TMP_MOUNT_GLOBS"'; do
   [ -d "$dir" ] || continue
