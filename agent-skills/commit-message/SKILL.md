@@ -48,10 +48,10 @@ Rules:
    - Treat branch names, bookmarks, ticket folder names, and existing commit text as hints, not proof.
    - If available evidence identifies multiple issues or no issue, ask the user for the corresponding issue URL before drafting.
 
-3. Derive the issue key from the verified issue.
-   - `https://github.com/longhorn/longhorn/issues/12345` becomes `longhorn-12345`.
-   - `https://github.com/rancher/suse-storage-mgmt/issues/123` becomes `suse-storage-mgmt-123`.
-   - For another tracker or repository, use its documented project key. If none is documented, ask the user rather than inventing one.
+3. Derive the issue key from the verified issue: the GitHub cross-reference `<owner>/<repository>#<number>`, the form `repo/longhorn-manager/AGENTS.md` requires and upstream history uses.
+   - `https://github.com/longhorn/longhorn/issues/12345` becomes `longhorn/longhorn#12345`.
+   - `https://github.com/rancher/suse-storage-mgmt/issues/123` becomes `rancher/suse-storage-mgmt#123`.
+   - For a tracker outside GitHub, use its documented project key. If none is documented, ask the user rather than inventing one.
 
 4. Draft the header from the diff.
    - Select the type from the actual change and target commitlint rules, commonly `fix`, `feat`, `refactor`, `test`, `docs`, `build`, `ci`, or `chore`.
@@ -80,7 +80,7 @@ Verified issue: `https://github.com/longhorn/longhorn/issues/12345`
 ```text
 fix(security): prevent unauthorized volume secret access
 
-longhorn-12345
+longhorn/longhorn#12345
 
 Authorize the request before loading the volume encryption secret.
 
