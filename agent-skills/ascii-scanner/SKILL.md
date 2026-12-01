@@ -42,6 +42,15 @@ C=$PWD/agent-skills/ascii-scanner/ascii-checker.sh
      } | bash "$C" -f -)
    ```
 
+   To check only the lines the change added, so that findings already in the
+   base are not reported, run the wrapper in this folder with the same base.
+   It skips the relaxed list below, so a relaxed file is checked strictly:
+
+   ```bash
+   bash agent-skills/ascii-scanner/ascii-added-lines.sh --repo repo/<name> \
+     --base "$(git -C repo/<name> merge-base upstream/master HEAD)"
+   ```
+
 2. Specific files, or every file below a directory, such as a `ticket/*` report
    folder or `.tmp/*` evidence:
 

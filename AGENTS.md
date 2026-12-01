@@ -15,7 +15,7 @@ Complete authorized work within the task's path and command allowlists, preservi
 ## Hard guardrails
 
 - Keep every file, log, commit message, and pull request title ASCII-only. Use `skill://ascii-scanner` before committing `repo/*` or `worktree/*` changes or finalizing a commit message or pull request title, after generating `ticket/*` analysis reports, and after multi-file refactors. Its checker also rejects invisible and BiDi characters (Trojan Source).
-- YAML files changed: before completion, run `bash scripts/yaml-duplicate-key-check.sh <yaml-file> [yaml-file...]` on every changed YAML file (`--dry-run` only previews checks).
+- YAML files changed: before completion, run `bash scripts/yaml-duplicate-key-check.sh <yaml-file> [yaml-file...]` on every changed YAML file (`--base <rev>` reports only duplicates the file lacks at `<rev>`; `--dry-run` only previews checks).
 - Add tests as new test files or new test cases. Modify or delete an existing test case, one that is on the repository's upstream default branch, only when the user explicitly requests that specific test case. Before completion, run `skill://check-test-diff` with `--upstream` on each changed repository.
 - Never force-push without explicit user approval for the exact branch; when approved, use only `--force-with-lease`.
 - The user creates and merges pull requests. Agents must not create or merge them.
