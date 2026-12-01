@@ -98,9 +98,18 @@ an image in no registry needs an archive from `docker save` or `podman save`.
   `verify` prints `Custom Longhorn CRDs in effect` or a WARNING naming the
   CRDs that differ; remove the key and provision to return to the stock CRDs.
   Ask before editing `cluster.yml`.
-- Any other image, or a quick experiment: for each VM, `incus file push` the
-  archive to `/tmp` and run `incus exec local:<vm> -- k3s ctr images import
-  /tmp/<archive>`. `k3s ctr` uses the `k8s.io` namespace that kubelet reads.
+- Quick experiment with a manager or UI build, no `cluster.yml` edit:
+  `mise run image:swap -- import <image>...` imports local images on every
+  VM; `... manager <image> [--flag <name>=<value>]...` runs longhorn-manager,
+  the driver deployer, and the CSI plugin from it, and sets or removes
+  (`--flag <name>=`) a daemon argument; `... ui <image>` swaps the UI;
+  `... restore` provisions the declared images back. Use it instead of
+  patching the DaemonSet by hand: the manager image must change in the
+  container and in `--manager-image` together, or the new managers wait
+  forever for the "old" ones.
+- Any other image: for each VM, `incus file push` the archive to `/tmp` and
+  run `incus exec local:<vm> -- k3s ctr images import /tmp/<archive>`.
+  `k3s ctr` uses the `k8s.io` namespace that kubelet reads.
 - Engine, instance-manager, share-manager, and backing-image-manager images
   come from `longhorn-manager` DaemonSet arguments (`--engine-image`,
   `--instance-manager-image`, `--share-manager-image`,
@@ -109,6 +118,20 @@ an image in no registry needs an archive from `docker save` or `podman save`.
 - Attached volumes keep their running engine and instance manager until they
   are detached or upgraded. V2 instance managers take about two minutes to
   restart. For a clean result, detach volumes or recreate the cluster.
+
+## Chart changes and REST API calls
+
+- A master-head cluster runs the rendered manifest, not a Helm release.
+  Installing a local chart over it (`helm upgrade --install` from
+  `<checkout>/chart`) needs `--take-ownership --force-conflicts` the first
+  time. Provisioning refuses to switch between Helm and manifest installs
+  in place, so before the next provision delete the Helm release Secrets
+  (`kubectl -n longhorn-system delete secret -l owner=helm`, not
+  `helm uninstall`), then `mise run provision`.
+- The `longhorn-manager` NetworkPolicy admits ingress only from the
+  manager, UI, CSI plugin, driver deployer, and recurring job pods: call the
+  REST API from inside one of them (`kubectl exec`) or through the UI
+  Service, not from the host or a test pod.
 
 ## Translating Vagrant instructions
 
