@@ -36,6 +36,7 @@ Run these from the workspace root for every code review, on the repository under
 - YAML: `bash scripts/yaml-duplicate-key-check.sh <changed yaml files>`.
 - Feature commits carry no `vendor/` or `go.mod` `replace` changes; those belong to the `DO NOT MERGE` commits.
 - Commit messages: judge them against `agent-skills/commit-message/SKILL.md`, which overrides a repository's wording for the issue reference and the AI attribution trailer.
+- Dependencies: a commit that changes `go.mod` carries the table of `scripts/go-dep-weight.sh` in its body. A missing table is a P1. Judge the weight against what the change uses from the dependency; a lighter way that does the same job is a P1.
 
 ## Working rules
 - Start from the exact diff and the named source seam. Discover with specific source, symbol, type, method, and path searches. Use broad `grep` only when exhaustive verification is required, such as checking call sites, imports, removed names, or the absence of a pattern.
