@@ -34,15 +34,24 @@ Updated: <UTC time>
 Last upstream check: <UTC time>
 Tracked: longhorn/longhorn#<issue> longhorn/<repository>#<pr> ...
 
+## Code locations
 ## Current state
 ## Next steps
 ## Live documents
 ```
 
+- **Code locations**: one line per repository the ticket changes: its
+  checkout path (`repo/<name>` or `worktree/<key>/<name>`), bookmark or
+  branch, base, and remote. List every repository, also one outside the
+  ticket's worktree set.
 - **Current state**: heads, PRs, merge state, verification results, decisions.
 - **Next steps**: what is waiting, and on whom.
 - **Live documents**: `path: purpose` for each file that is still current;
   older files stay in place as history.
+
+`STATUS.md` holds the current state only, because a resuming agent acts on
+what it reads there. When a decision or a design is superseded, move its text
+to `decision-log.md` in the same edit and leave one line that points to it.
 
 Update `STATUS.md` at each milestone: a push, a verification result, a user
 decision, an upstream change. `scripts/gh-activity.sh --status` reads its
