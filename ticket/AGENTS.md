@@ -48,6 +48,15 @@ Update `STATUS.md` at each milestone: a push, a verification result, a user
 decision, an upstream change. `scripts/gh-activity.sh --status` reads its
 `Tracked:` and `Last upstream check:` lines.
 
+`STATUS.md` has one writer at a time. While a delegated session works on a
+ticket of the folder (`skill://ticket-handoff`), it owns `STATUS.md`; the
+delegating session writes only to the ticket file's `## Comments` and edits
+`STATUS.md` again after the delegated session has reported back.
+
+Research that cites code names the commit it read, and reads at the
+freshly fetched upstream default branch: a checkout parked on another
+ticket's bookmark is not a source.
+
 Every archive in `logs/` MUST have its own extraction directory at
 `logs/extracted/<archive-name>/`. Here, `<archive-name>` is the archive
 filename without its extension. Keep each archive's contents in its own
