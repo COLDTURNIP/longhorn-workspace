@@ -26,6 +26,10 @@ Complete authorized work within the task's path and command allowlists, preservi
 - In public documentation, issues, pull request text, and design proposals, name repositories as `longhorn/<repository>` and use public GitHub links. Never expose workspace-local paths such as `repo/longhorn-manager/...` in externally consumed content.
 - If `skill://<name>` is unavailable and `agent-skills/<name>/SKILL.md` exists, read that project-owned source entrypoint for the current task and report `npx skills add ./agent-skills --skill <name>`. For missing `jj-vcs`, use `~/dev/rfns/agent-skills/skills/jj-vcs/SKILL.md` when present and report `npx skills add ~/dev/rfns/agent-skills --skill jj-vcs --global --agent pi`. Do not substitute an unrelated skill when its required source is unavailable.
 
+## Writing
+
+- English prose for human readers: write in ASD-STE100 Simplified Technical English, as `docs/agents/writing-style.md` adapts it. This covers LEPs, commit messages, pull request bodies, `repo/*` and website docs, `ticket/*` reports, and GitHub drafts.
+
 ## Conditional skills
 
 - Go files under `repo/*` or `worktree/*` modified: read `skill://go-import-check` and run its gate before completion.
