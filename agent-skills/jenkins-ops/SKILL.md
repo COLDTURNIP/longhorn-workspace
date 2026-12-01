@@ -88,6 +88,7 @@ Prefix every wrapper with `agent-skills/jenkins-ops/scripts/` from the workspace
 | List recent builds | `list_builds.sh <alias> [count]` |
 | Resolve queue ID to build | `resolve_build.sh <alias> <queue-id> [count]` |
 | Wait for a queue item | `wait_for_build.sh <queue-id> [timeout-seconds]` |
+| Wait for a build to finish | `wait_for_build_end.sh <alias> <build> [timeout-seconds] [--poll <seconds>] [-- <command>...]` |
 | Wait for a provisioned host | `wait_for_job_host.sh <alias> <build> [timeout-seconds]` |
 | Collect failure evidence | `inspect_build.sh <alias> <build>` |
 | Download one selected artifact | `get_artifact.sh <alias> <build> <relative-path>` |
@@ -99,6 +100,7 @@ A queue ID identifies an enqueue operation; a build number identifies a run with
 - `list_builds.sh`: default count 25; range 1 through 100. Each build also reports `startedAt` (UTC) and `durationSec` (null while building).
 - `resolve_build.sh`: default count 50; range 1 through 100; exact Jenkins `queueId` only.
 - `wait_for_build.sh`: default timeout 600 seconds; range 1 through 86400. Expired queue recovery searches at most 100 recent builds per approved job and requires exactly one match.
+- `wait_for_build_end.sh`: default timeout 600 seconds; range 1 through 86400. Default poll 60 seconds; range 5 through 3600. Three consecutive failed polls exit 4; a single failed poll is retried at the next interval.
 - `wait_for_job_host.sh`: default timeout 900 seconds; range 1 through 86400; polls every 15 seconds.
 
 ## Trigger Workflow
@@ -121,10 +123,13 @@ agent-skills/jenkins-ops/scripts/trigger_job.sh e2e 'CUSTOM_TEST_OPTIONS=-t "Bac
 ## Monitoring and Queue Recovery
 
 - Use `get_build_status.sh` for one known build.
+- Use `wait_for_build_end.sh` to wait until one known build finishes. It prints `{"build":N,"job":"<alias>","result":"<RESULT|TIMEOUT>"}`.
 - Use `wait_for_build.sh` only for a known positive queue ID.
 - Use `resolve_build.sh` for explicit expired-queue recovery. It matches `queueId` metadata exactly: one match exits 0, `NOT_FOUND` exits 5, malformed or duplicate correlation exits 4.
 - Success exits 0; queue cancellation or timeout exits 5; completed non-success exits 6.
 - Monitoring never triggers, inspects, downloads, waits for a host, or accesses a host.
+
+Foreground use: pass a timeout below the harness tool time limit and call `wait_for_build_end.sh` again after `TIMEOUT`. Background use: `nohup agent-skills/jenkins-ops/scripts/wait_for_build_end.sh <alias> <build> 86400 -- <notify-command> [args...] >/dev/null 2>&1 &`, where the notify command is whatever the caller's harness provides. The command after `--` runs only when the build finished, never on timeout or error. It runs directly as an argument array, never through a shell, in the caller's directory, with stdin from `/dev/null`, stdout sent to stderr, and every `JENKINS_*` variable removed from its environment. Before it runs, the literal tokens `{job}`, `{build}`, and `{result}` inside each argument are replaced with plain values. Its failure is reported on stderr and never changes the wrapper exit status.
 
 ## Host Wait and SSH
 

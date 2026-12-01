@@ -936,7 +936,200 @@ monitor_mode() {
     assert_status 6 "completed build failure" || return 1
     assert_json_stdout '.job=="regression" and .build==7 and .result=="FAILURE"' "completed failure result" || return 1
     storage_monitor_contracts || return $?
+    wait_for_build_end_contracts || return $?
     pass "monitor contracts"
+    return 0
+}
+
+# Capture wait_for_build_end.sh stdout and stderr separately so stdout can be
+# checked as exactly one JSON object.
+WAIT_END_STDERR=""
+run_wait_end_capture() {
+    RUN_OUTPUT="$RUN_DIR/wait-end.out"
+    WAIT_END_STDERR="$RUN_DIR/wait-end.err"
+    : > "$RUN_OUTPUT"
+    : > "$WAIT_END_STDERR"
+    "$@" >"$RUN_OUTPUT" 2>"$WAIT_END_STDERR"
+    RUN_STATUS=$?
+    if [ -n "${EVIDENCE_PATH:-}" ]; then
+        redacted_output >> "$EVIDENCE_PATH"
+        printf '\n' >> "$EVIDENCE_PATH"
+    fi
+    return 0
+}
+
+assert_wait_end_usage() {
+    local label=$1
+    shift
+    run_wait_end_capture "$SKILL_DIR/scripts/wait_for_build_end.sh" "$@"
+    assert_status 2 "wait-end usage: $label" || return 1
+    [ ! -s "$RUN_OUTPUT" ] || { fail "wait-end usage printed stdout: $label"; return 1; }
+    return 0
+}
+
+assert_wait_end_stdout() {
+    local expected=$1 label=$2
+    [ "$(cat "$RUN_OUTPUT")" = "$expected" ] || {
+        fail "$label stdout was not exactly $expected: $(redacted_output)"
+        return 1
+    }
+    return 0
+}
+
+assert_stderr_contains() {
+    local needle=$1 label=$2
+    case "$(cat "$WAIT_END_STDERR")" in
+        *"$needle"*) ;;
+        *) fail "$label stderr missing: $needle"; return 1;;
+    esac
+    return 0
+}
+
+assert_stderr_absent() {
+    local needle=$1 label=$2
+    case "$(cat "$WAIT_END_STDERR")" in
+        *"$needle"*) fail "$label stderr contained forbidden text"; return 1;;
+    esac
+    return 0
+}
+
+wait_for_build_end_contracts() {
+    local script notify notify_log count line_count result scenario private_before private_after
+    require_script wait_for_build_end.sh || return $?
+    script="$SKILL_DIR/scripts/wait_for_build_end.sh"
+    notify="$RUN_DIR/wait-end-notify.sh"
+    notify_log="$RUN_DIR/wait-end-notify.log"
+    cat > "$notify" <<'NOTIFY'
+#!/usr/bin/env bash
+{
+    printf 'call\n'
+    printf 'arg=<%s>\n' "$@"
+    printf 'cwd=%s\n' "$PWD"
+    env | sed -n 's/^\(JENKINS_[A-Za-z0-9_]*\)=.*/env=\1/p'
+} >> "$WAIT_END_NOTIFY_LOG"
+printf 'notify stdout\n'
+exit "${WAIT_END_NOTIFY_EXIT:-0}"
+NOTIFY
+    chmod 700 "$notify" || return 1
+    export WAIT_END_NOTIFY_LOG="$notify_log"
+
+    start_fixture normal || return 4
+    clear_log
+    assert_wait_end_usage "unknown alias" unknown 7 || return 1
+    assert_wait_end_usage "option as alias" --bogus 7 || return 1
+    assert_wait_end_usage "missing build" regression || return 1
+    assert_wait_end_usage "zero build" regression 0 || return 1
+    assert_wait_end_usage "noncanonical build" regression 01 || return 1
+    assert_wait_end_usage "zero timeout" regression 7 0 || return 1
+    assert_wait_end_usage "oversized timeout" regression 7 86401 || return 1
+    assert_wait_end_usage "nonnumeric timeout" regression 7 abc || return 1
+    assert_wait_end_usage "extra positional" regression 7 60 extra || return 1
+    assert_wait_end_usage "poll below minimum" regression 7 60 --poll 4 || return 1
+    assert_wait_end_usage "poll above maximum" regression 7 60 --poll 3601 || return 1
+    assert_wait_end_usage "noncanonical poll" regression 7 60 --poll 05 || return 1
+    assert_wait_end_usage "missing poll value" regression 7 60 --poll || return 1
+    assert_wait_end_usage "duplicate poll" regression 7 60 --poll 5 --poll 5 || return 1
+    assert_wait_end_usage "empty completion command" regression 7 60 -- || return 1
+    [ ! -s "$FIXTURE_LOG" ] || { fail "wait-end usage errors contacted fixture"; return 1; }
+    run_capture_env -u JENKINS_TOKEN "$script" regression 7 60 --poll 5
+    assert_status 3 "wait-end missing environment" || return 1
+    [ ! -s "$FIXTURE_LOG" ] || { fail "wait-end missing environment contacted fixture"; return 1; }
+
+    start_fixture build-end-transition || return 4
+    : > "$FAKE_SLEEP_LOG"
+    private_before=$(find "$TMPDIR" -maxdepth 1 -name 'jenkins-ops.*' | wc -l)
+    run_wait_end_capture "$script" regression 7 60 --poll 5
+    private_after=$(find "$TMPDIR" -maxdepth 1 -name 'jenkins-ops.*' | wc -l)
+    [ "$private_before" -eq "$private_after" ] || { fail "wait-end left its private directory behind"; return 1; }
+    assert_status 0 "wait-end building then success" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"SUCCESS"}' "wait-end success" || return 1
+    [ "$(cat "$FAKE_SLEEP_LOG")" = "$(printf '5\n5\n')" ] || { fail "wait-end did not sleep the poll interval between polls"; return 1; }
+    assert_log 'length==3 and all(.[]; .method=="GET" and (.path|endswith("/job/private/job/longhorn-tests-regression/7/api/json")) and .query=="tree=number,building,result")' "wait-end polls only the build status" || return 1
+    assert_output_absent dummy-token "wait-end success output" || return 1
+
+    for scenario in build-failure build-unstable build-aborted; do
+        case "$scenario" in
+            build-failure) result=FAILURE;;
+            build-unstable) result=UNSTABLE;;
+            build-aborted) result=ABORTED;;
+        esac
+        start_fixture "$scenario" || return 4
+        run_wait_end_capture "$script" e2e 7 60 --poll 5
+        assert_status 6 "wait-end completed $result" || return 1
+        assert_wait_end_stdout "{\"build\":7,\"job\":\"e2e\",\"result\":\"$result\"}" "wait-end $result" || return 1
+    done
+
+    start_fixture queue-timeout-after || return 4
+    rm -f "$notify_log"
+    run_wait_end_capture "$script" regression 7 1 --poll 5 -- "$notify" '{result}'
+    assert_status 5 "wait-end timeout" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"TIMEOUT"}' "wait-end timeout" || return 1
+    [ ! -e "$notify_log" ] || { fail "wait-end ran the completion command after timeout"; return 1; }
+
+    start_fixture http-500 || return 4
+    : > "$FAKE_SLEEP_LOG"
+    rm -f "$notify_log"
+    run_wait_end_capture "$script" regression 7 60 --poll 5 -- "$notify" '{result}'
+    assert_status 4 "wait-end three consecutive failed polls" || return 1
+    [ ! -s "$RUN_OUTPUT" ] || { fail "wait-end poll failure printed stdout"; return 1; }
+    assert_stderr_contains "Jenkins transport or server error" "wait-end poll failure" || return 1
+    count=$(jq -s 'length' "$FIXTURE_LOG")
+    [ "$count" -eq 6 ] || { fail "wait-end poll failure made $count requests, expected 6"; return 1; }
+    [ "$(cat "$FAKE_SLEEP_LOG")" = "$(printf '2\n5\n2\n5\n2\n')" ] || { fail "wait-end did not retry failed polls at the next interval"; return 1; }
+    [ ! -e "$notify_log" ] || { fail "wait-end ran the completion command after poll failure"; return 1; }
+
+    start_fixture build-end-flaky || return 4
+    run_wait_end_capture "$script" regression 7 60 --poll 5
+    assert_status 0 "wait-end recovers from non-consecutive failed polls" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"SUCCESS"}' "wait-end flaky success" || return 1
+    count=$(jq -s 'length' "$FIXTURE_LOG")
+    [ "$count" -eq 7 ] || { fail "wait-end flaky polling made $count requests, expected 7"; return 1; }
+
+    start_fixture build-end-transition || return 4
+    rm -f "$notify_log" "$RUN_DIR/pwned"
+    # shellcheck disable=SC2016
+    run_wait_end_capture bash -c 'cd -- "$1" && shift && exec "$@"' bash "$RUN_DIR" "$script" regression 7 60 --poll 5 -- ./wait-end-notify.sh \
+        'build {build} of {job}: {result}' '$(touch pwned) {result}{result}' '{unknown}'
+    assert_status 0 "wait-end completion command" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"SUCCESS"}' "wait-end completion command" || return 1
+    assert_stderr_contains "notify stdout" "wait-end completion command stdout redirected" || return 1
+    [ -f "$notify_log" ] || { fail "wait-end did not run the completion command"; return 1; }
+    line_count=$(grep -c '^call$' "$notify_log")
+    [ "$line_count" -eq 1 ] || { fail "wait-end ran the completion command $line_count times"; return 1; }
+    grep -qx 'arg=<build 7 of regression: SUCCESS>' "$notify_log" || { fail "wait-end did not substitute completion tokens"; return 1; }
+    # shellcheck disable=SC2016
+    grep -qxF 'arg=<$(touch pwned) SUCCESSSUCCESS>' "$notify_log" || { fail "wait-end expanded completion arguments"; return 1; }
+    grep -qx 'arg=<{unknown}>' "$notify_log" || { fail "wait-end changed an unknown token"; return 1; }
+    [ ! -e "$RUN_DIR/pwned" ] || { fail "wait-end evaluated a completion argument"; return 1; }
+    [ "$(sed -n 's/^cwd=//p' "$notify_log")" -ef "$RUN_DIR" ] || { fail "wait-end completion command did not run in the caller directory"; return 1; }
+    if grep -q '^env=' "$notify_log"; then
+        fail "wait-end completion command inherited Jenkins variables"
+        return 1
+    fi
+
+    start_fixture build-failure || return 4
+    rm -f "$notify_log"
+    run_wait_end_capture env WAIT_END_NOTIFY_EXIT=3 "$script" regression 7 60 --poll 5 -- "$notify" 'secret-message {result}'
+    assert_status 6 "wait-end completion command failure keeps wrapper status" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"FAILURE"}' "wait-end completion command failure" || return 1
+    grep -qx 'arg=<secret-message FAILURE>' "$notify_log" || { fail "wait-end did not run the failing completion command"; return 1; }
+    assert_stderr_contains "Completion command exited with status 3" "wait-end completion command failure" || return 1
+    assert_stderr_absent "secret-message" "wait-end completion command failure" || return 1
+
+    start_fixture normal || return 4
+    run_wait_end_capture "$script" regression 7 60 --poll 5 -- "$RUN_DIR/missing-notify" 'secret-message {result}'
+    assert_status 0 "wait-end unstartable completion command keeps wrapper status" || return 1
+    assert_wait_end_stdout '{"build":7,"job":"regression","result":"SUCCESS"}' "wait-end unstartable completion command" || return 1
+    assert_stderr_contains "Completion command could not be started" "wait-end unstartable completion command" || return 1
+    assert_stderr_absent "secret-message" "wait-end unstartable completion command" || return 1
+    assert_stderr_absent "missing-notify" "wait-end unstartable completion command" || return 1
+
+    case "$(cat "$SKILL_DIR/SKILL.md")" in
+        *"wait_for_build_end.sh"*"{job}"*"{build}"*"{result}"*) ;;
+        *) fail "SKILL.md missing wait_for_build_end.sh contract text"; return 1;;
+    esac
+    unset WAIT_END_NOTIFY_LOG
+    pass "wait-for-build-end contracts"
     return 0
 }
 

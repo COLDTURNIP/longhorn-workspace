@@ -112,6 +112,10 @@ SCENARIOS = {
     "queue-expired-recover",
     "queue-expired-not-found",
     "build-failure",
+    "build-unstable",
+    "build-aborted",
+    "build-end-transition",
+    "build-end-flaky",
     "reports-artifacts",
     "reports-missing",
     "console-no-ip",
@@ -720,10 +724,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({}, status=403, split=split)
                 return True
             count = self.state.count(("build", name, number))
+            # build-end-flaky: polls 1 and 3 exhaust the client's single HTTP
+            # retry, poll 4 is malformed, and the build finishes on poll 5.
+            if scenario == "build-end-flaky" and count in {1, 2, 4, 5}:
+                self._json({}, status=500, split=split)
+                return True
+            if scenario == "build-end-flaky" and count == 6:
+                self._json({"unexpected": True}, split=split)
+                return True
             if scenario in {"queue-timeout-after", "timeout-post"}:
                 building, result = True, None
             elif scenario == "build-failure":
                 building, result = False, "FAILURE"
+            elif scenario == "build-unstable":
+                building, result = False, "UNSTABLE"
+            elif scenario == "build-aborted":
+                building, result = False, "ABORTED"
+            elif scenario == "build-end-transition" and count <= 2:
+                building, result = True, None
+            elif scenario == "build-end-flaky" and count == 3:
+                building, result = True, None
             elif count == 1 and scenario in {"queue-build-transition", "queue-pending"}:
                 building, result = True, None
             else:
