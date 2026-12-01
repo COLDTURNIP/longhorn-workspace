@@ -35,7 +35,8 @@ Check text for characters outside printable ASCII. Only TAB, LF, CRLF line
 endings, and 0x20-0x7E are allowed.
 
 Inputs:
-  FILE...                Files to check.
+  FILE...                Files to check. A directory is checked recursively;
+                         .git is skipped and links are not followed.
   -f, --file-list FILE   Read file paths from FILE, one per line. Use "-f -"
                          to read the list from stdin (e.g. git diff --name-only).
   -                      Check the content of stdin instead of files. Must be
@@ -591,28 +592,39 @@ def is_binary(path):
 if USE_STDIN:
     check_stream(sys.stdin.buffer, LABEL, False, MODE)
 else:
-    for path in sys.argv[1:]:
+    def check_path(path):
+        global errors
         path_relaxed = MODE == "dangerous" or is_relaxed(path)
         check_name(path, "dangerous" if path_relaxed else "strict")
         if os.path.islink(path):
             report("warning", path, True, None, None, "skipped (symbolic link)")
-            continue
+            return
         if os.path.isdir(path):
-            report("error", path, False, None, None, "is a directory")
-            errors += 1
-            continue
+            # Every file below a directory, in a stable order. Symbolic links
+            # to directories are not followed, and .git is skipped.
+            for root, dirs, names in os.walk(path):
+                dirs[:] = sorted(d for d in dirs if d != ".git")
+                for d in dirs:
+                    if os.path.islink(os.path.join(root, d)):
+                        check_path(os.path.join(root, d))
+                for name in sorted(names):
+                    check_path(os.path.join(root, name))
+            return
         try:
             fh = open(path, "rb")
         except OSError as e:
             report("error", path, False, None, None, "cannot open: %s" % e.strerror)
             errors += 1
-            continue
+            return
         with fh:
             if is_binary(path):
                 report("warning", path, True, None, None, "skipped (binary file)")
-                continue
+                return
             input_mode = "dangerous" if MODE == "strict" and path_relaxed else MODE
             check_stream(fh, path, True, input_mode)
+
+    for path in sys.argv[1:]:
+        check_path(path)
 
 summary = "ascii-checker: %d input(s) checked, %d violation(s)" % (checked, violations)
 if errors:

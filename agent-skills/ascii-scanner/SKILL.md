@@ -47,7 +47,7 @@ C=$PWD/agent-skills/ascii-scanner/ascii-checker.sh
 
    ```bash
    bash "$C" ticket/<folder>/analysis_report.md
-   find ticket/<folder> -type f | bash "$C" -f -
+   bash "$C" ticket/<folder>    # every file below it, .git skipped
    ```
 
 3. A commit message, from a draft file or an existing revision:
