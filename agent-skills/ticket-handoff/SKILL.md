@@ -1,6 +1,6 @@
 ---
 name: ticket-handoff
-description: Use when handing a ticket file under ticket/<folder>/issues/ to a fresh agent session in a new Herdr tab, reviewing its result when it reports back, or running a ticket series one handoff at a time. Requires HERDR_ENV=1.
+description: Use when handing a ticket file under ticket/<folder>/issues/ to a fresh agent session in a new Herdr tab, reviewing its result when it reports back, running a ticket series one handoff at a time, or handing the orchestration itself to a new session. Requires HERDR_ENV=1.
 ---
 
 # Ticket handoff
@@ -64,3 +64,31 @@ word, and which choices it made beyond the ticket text.
 Done when the review is reported. Close the finished tab with
 `herdr tab close <tab-id>` (`herdr tab list --workspace "$HERDR_WORKSPACE_ID"`
 finds it), then hand off the next ticket.
+
+## 4. Hand over orchestration
+
+When this session must stop orchestrating (its context is spent, or the user
+wants it for other work), a new Pi session takes over the plan and the
+reviews under the same Herdr name, so the ticket agents' notifications reach
+it.
+
+1. Write `ticket/<folder>/handoff-orchestrator.md`: read-first list,
+   repository heads, tickets running and their agents, what to hand off next
+   and in which order (the exact `handoff.sh` commands), approvals the user
+   gave (pushes, external triggers), and the rules carried over. Point to it
+   from `STATUS.md`.
+2. Free the name: `herdr agent rename "$HERDR_PANE_ID" <new name>`, for
+   example `retro-<org>-<id>`.
+3. Start the successor under the old name:
+
+   ```bash
+   tab=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$PWD" \
+     --label "<org>-<id> orchestrator" --no-focus)
+   # the root pane id is in the output, or: herdr tab list --workspace "$HERDR_WORKSPACE_ID"
+   herdr agent start <scope name> --kind pi --pane <pane> --timeout 60000
+   herdr agent prompt <scope name> "Read ticket/<folder>/handoff-orchestrator.md first and follow it. ..."
+   ```
+
+Done when `herdr agent get <scope name>` shows `working` in the new pane.
+From then on this session sends nothing to the ticket agents and leaves
+`STATUS.md` to the successor.
