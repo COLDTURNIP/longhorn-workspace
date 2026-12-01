@@ -153,6 +153,13 @@ build tags, and required native libraries.
 | `make package` | Build/publish image artifacts | Usually delegates to `scripts/package` |
 | `make generate` | Repo-specific generation | Common in `longhorn-manager`; inspect Makefile |
 
+Run time, as a timeout reference only: in `longhorn-manager`, `make validate`
+followed by `make test` took about 10 to over 40 minutes in 2026-11; a cold
+Buildx cache is the slow end. The time varies with the cache and the host and
+is not a performance target. Give such a run a timeout of an hour, or run it
+in the background, so that a slow run does not end as a tool timeout and get
+run again.
+
 ## Legacy Dapper Repos
 
 Some shared/helper repos may still use the older dynamic script pattern:
