@@ -153,6 +153,14 @@ build tags, and required native libraries.
 | `make package` | Build/publish image artifacts | Usually delegates to `scripts/package` |
 | `make generate` | Repo-specific generation | Common in `longhorn-manager`; inspect Makefile |
 
+An image of a revision other than the checkout (a commit under test while
+another ticket uses the checkout, or a throwaway patch): `bash
+scripts/build-image-from-rev.sh [--patch <file>] <checkout> <rev>
+<repo>/<name>:<tag>`. It works for every repository with `scripts/version`
+and `scripts/package`. Do not build from a `git archive` export, which has
+no Git data for `scripts/version`, or on a branch named `master`, on which
+`scripts/build` of several repositories adds `-cover`.
+
 Run time, as a timeout reference only: in `longhorn-manager`, `make validate`
 followed by `make test` took about 10 to over 40 minutes in 2026-11; a cold
 Buildx cache is the slow end. The time varies with the cache and the host and
