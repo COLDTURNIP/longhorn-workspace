@@ -36,7 +36,9 @@ huma is the cheaper migration for the /v1 API
 - `web` passages are copied, not paraphrased, and short enough to find on
   the page. Prefer primary sources: the project's own docs or repository.
 - `inference` needs no source, but says what it rests on, so a reader can
-  tell a conclusion from a fact. A survey such as a framework comparison is
+  tell a conclusion from a fact. A causal claim ("X is off because Y") is a
+  `web` claim only when the passage itself states the cause; otherwise it
+  is an `inference`. A survey such as a framework comparison is
   mostly `web` facts and `inference` judgements.
 - Keep each citation on one line; the checker reads line by line.
 - Background the reader can find in any textbook needs no citation. Cite
@@ -44,7 +46,9 @@ huma is the cheaper migration for the /v1 API
 
 Put in the brief: the question, the kinds expected, the scope to cover
 (for an enumerable scope such as "every route", the list or how to derive
-it), and the output path bound through the `output` parameter.
+it), and the output path bound through the `output` parameter. Give that
+path as an absolute path: a relative one is routed into the subagent
+artifact directory, not the ticket folder.
 
 ## 2. Gate the result
 
@@ -63,14 +67,18 @@ it), and the output path bound through the `output` parameter.
 3. Sample audit: `--sample <n>` prints `n` random citations drawn from the
    `code` ones that passed step 1 and the `web` ones. Hand the sampled
    claims, with their citations, to an independent child
-   (`evidence-auditor`) that verifies each against the source: the code at
+   (`evidence-auditor`, launched with `async: true`: a foreground child
+   has no `fetch_content`) that verifies each against the source: the code at
    the commit, or the page (`fetch_content` with `findText` on the
    passage). Use 5 claims, or 10% of a large report.
 
 ## 3. When the gate fails
 
 - Retry once: the same brief plus the list of failed claims, to a fresh
-  child.
+  child. When the auditor's evidence already gives the correct text for
+  each failed claim and the core findings passed, correct those lines
+  yourself instead, and record the gate result and the corrected lines at
+  the top of the report.
 - If the retry fails too, stop and tell the user which claims do not hold
   and the evidence for each: the line that is actually there, the page that
   does not contain the passage, the items missing from the scope. Keep the
