@@ -27,6 +27,10 @@ Run lifecycle tasks from `tool/incus`. The workspace environment (root
   provision rewrites the file and `down` deletes it.
 - `INCUS_PROJECT=lh-incus`, so raw `incus` commands target the lab.
 
+A shell that direnv has not prepared, such as an agent's command shell, loads
+them with `eval "$(mise env -s bash)"` from the workspace root, once per
+command.
+
 Before running kubectl against the cluster, confirm
 `kubectl config current-context` prints `lh-incus`.
 
