@@ -28,18 +28,30 @@ session would otherwise ask you.
 
 ```bash
 bash agent-skills/ticket-handoff/handoff.sh --base repo/<name>=<commit> \
-  [--base worktree/<key>/<repo>=<commit>] [--push] [--cluster] \
+  [--base worktree/<key>/<repo>=<commit>] [--push | --verify-only | --rewrite] \
+  [--shared-status] [--cluster] \
   [--note "<one more instruction>"] ticket/<folder>/issues/NN-<slug>.md
 ```
 
-`--dry-run` prints the prompt first. `--push` only when the user allowed
-pushing for this branch; `--cluster` when the ticket uses the test cluster,
-which adds "restore it when done". The script names this pane (default
+`--dry-run` prints the prompt first. The script names this pane (default
 `scope-<org>-<id>`) and tells the new agent to run
 `herdr agent prompt <that name> "..."` when it finishes or is blocked.
 
-While the new session runs it owns `STATUS.md`; this session writes only to
-ticket `## Comments` (rule in `ticket/AGENTS.md`).
+| Option | When |
+| --- | --- |
+| (none) | A code ticket. The agent commits but does not push; you push after you accept it. |
+| `--push` | The user allowed the agent to push the ticket bookmark. |
+| `--verify-only` | The ticket changes no repository file (a live or Jenkins verification). The `--base` revisions are what it verifies; it builds images with `scripts/build-image-from-rev.sh`. |
+| `--rewrite` | The user approved rewriting and force-pushing the bookmarks the ticket names (a rebase). Write the exact bookmarks into the ticket Comments. |
+| `--shared-status` | Another ticket runs at the same time. Both agents edit only their own `STATUS.md` entries. Give it to both. |
+| `--cluster` | The ticket uses the test cluster; adds "restore it when done". |
+
+Two tickets run at the same time only when they write to different
+checkouts and only one of them uses the test cluster.
+
+While the new session runs it owns `STATUS.md` (shares it, with
+`--shared-status`); this session writes only to ticket `## Comments` (rule
+in `ticket/AGENTS.md`).
 
 Done when the script prints `tab=... agent=...` and `herdr agent get <agent>`
 shows `working`. Then end the turn: the notification wakes this session.
@@ -50,7 +62,8 @@ Read the agent's final message (`herdr agent read <agent> --source recent`),
 then check the work itself, not the summary:
 
 - the diff of each commit, and that it is on the expected base and pushed if
-  allowed;
+  allowed; without `--push`, push it yourself once you accept it, and check
+  `git ls-remote origin`;
 - the package tests of the changed code, rerun here; the full suite on the
   agent's word only when its log shows it;
 - the live logs it cites, by their result lines;

@@ -13,6 +13,13 @@
 #   --base <repo>=<rev>    a checkout and the commit to build on, such as
 #                          repo/longhorn-manager=709282a7; repeatable
 #   --push                 the user allows pushing the ticket bookmark to origin
+#                          (without it: the scoping session pushes after review)
+#   --verify-only          the ticket changes no repository file; the --base
+#                          revisions are what it verifies
+#   --rewrite              the user approved rewriting and force-pushing (with
+#                          lease) the bookmarks the ticket names
+#   --shared-status        another ticket runs at the same time; STATUS.md is
+#                          shared
 #   --cluster              the ticket uses the shared test cluster
 #   --note <text>          one more instruction; repeatable
 #   --skill <name>         skill to start with (default: implement)
@@ -21,10 +28,10 @@
 # Prints the tab id, the pane id, and the agent name. Requires HERDR_ENV=1.
 set -euo pipefail
 
-usage() { sed -n '6,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '6,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf '%s\n' "$*" >&2; exit 2; }
 
-agent= notify= push=0 cluster=0 skill=implement dry=0
+agent= notify= push=0 cluster=0 skill=implement dry=0 verify=0 rewrite=0 shared=0
 bases=() notes=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -32,6 +39,9 @@ while [ $# -gt 0 ]; do
     --notify) [ $# -ge 2 ] || usage; notify=$2; shift 2 ;;
     --base) [ $# -ge 2 ] || usage; case $2 in *=*) ;; *) die "--base needs <repo>=<rev>: $2" ;; esac; bases+=("$2"); shift 2 ;;
     --push) push=1; shift ;;
+    --verify-only) verify=1; shift ;;
+    --rewrite) rewrite=1; shift ;;
+    --shared-status) shared=1; shift ;;
     --cluster) cluster=1; shift ;;
     --note) [ $# -ge 2 ] || usage; notes+=("$2"); shift 2 ;;
     --skill) [ $# -ge 2 ] || usage; skill=$2; shift 2 ;;
@@ -43,6 +53,8 @@ while [ $# -gt 0 ]; do
 done
 [ $# -eq 1 ] || usage
 ticket=$1
+[ "$verify" -eq 0 ] || [ "$rewrite" -eq 0 ] || die "--verify-only and --rewrite exclude each other"
+[ "$verify" -eq 0 ] || [ "$push" -eq 0 ] || die "--verify-only and --push exclude each other"
 
 [ -f "$ticket" ] || die "no such ticket file: $ticket"
 case $ticket in ticket/*/issues/*.md) ;; *) die "expected ticket/<folder>/issues/NN-<slug>.md: $ticket" ;; esac
@@ -63,22 +75,43 @@ if [ "$dry" -eq 0 ] && herdr agent get "$agent" >/dev/null 2>&1; then
 fi
 
 prompt="/skill:$skill $ticket -- Handoff from the scoping session. Read $folder/STATUS.md first, then $folder/spec.md if it exists, the ticket, and the Comments section of the ticket."
-if [ ${#bases[@]} -gt 0 ]; then
-  prompt+=" Build on:"
-  for b in "${bases[@]}"; do prompt+=" ${b%%=*} at ${b#*=};"; done
-  prompt+=" one child commit per repository. Published commits are not rewritten."
+if [ "$verify" -eq 1 ]; then
+  if [ ${#bases[@]} -gt 0 ]; then
+    prompt+=" Verify:"
+    for b in "${bases[@]}"; do prompt+=" ${b%%=*} at ${b#*=};"; done
+  fi
+  prompt+=" this ticket changes no repository file: write to no checkout and commit nothing. Build images from these revisions with scripts/build-image-from-rev.sh, never from a checkout."
+  [ "$cluster" -eq 1 ] && prompt+=" You are the only user of the shared test cluster; restore the cluster to its state before the ticket when done."
+else
+  if [ ${#bases[@]} -gt 0 ]; then
+    prompt+=" Build on:"
+    for b in "${bases[@]}"; do prompt+=" ${b%%=*} at ${b#*=};"; done
+    if [ "$rewrite" -eq 1 ]; then
+      prompt+=" the user approved rewriting and force-pushing (with lease) exactly the bookmarks the ticket names; for those, the rewritten commits replace the old ones. Rewrite nothing else."
+    else
+      prompt+=" one child commit per repository. Published commits are not rewritten."
+    fi
+  fi
+  prompt+=" You are the only writer in those checkouts"
+  [ "$cluster" -eq 1 ] && prompt+=" and the only user of the shared test cluster; restore the cluster to its state before the ticket when done"
+  prompt+="."
 fi
-prompt+=" You are the only writer in those checkouts"
-[ "$cluster" -eq 1 ] && prompt+=" and the only user of the shared test cluster; restore the cluster to its state before the ticket when done"
-prompt+=". While you run, you own $folder/STATUS.md; the scoping session writes only to the Comments of ticket files."
-if [ "$push" -eq 1 ]; then
+if [ "$shared" -eq 1 ]; then
+  prompt+=" Another ticket runs at the same time and shares $folder/STATUS.md: edit only your own entries, with small targeted edits, and read the file again right before each edit; never rewrite it whole. The scoping session writes only to the Comments of ticket files."
+else
+  prompt+=" While you run, you own $folder/STATUS.md; the scoping session writes only to the Comments of ticket files."
+fi
+if [ "$push" -eq 1 ] || [ "$rewrite" -eq 1 ]; then
   prompt+=" The user allows pushing the ticket bookmark to origin after the ticket."
+elif [ "$verify" -eq 0 ]; then
+  prompt+=" Do not push: the scoping session pushes after it accepts the ticket."
 else
   prompt+=" Do not push."
 fi
 for n in "${notes[@]}"; do prompt+=" $n"; done
 prompt+=" Every live check you could not run goes into a 'Not verified' list in the ticket Comments."
-prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), notify the scoping session by running exactly: herdr agent prompt $notify \"$agent: ticket $number is finished, commits <short ids>. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message saying what it is. Do not wait for a reply."
+if [ "$verify" -eq 1 ]; then commits="commits none"; else commits="commits <short ids>"; fi
+prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), notify the scoping session by running exactly: herdr agent prompt $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message saying what it is. Do not wait for a reply."
 
 label="${key%%-[a-z]*} ticket $number"
 if [ "$dry" -eq 1 ]; then
