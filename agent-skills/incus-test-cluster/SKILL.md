@@ -111,6 +111,9 @@ an image in no registry needs an archive from `docker save` or `podman save`.
   patching the DaemonSet by hand: the manager image must change in the
   container and in `--manager-image` together, or the new managers wait
   forever for the "old" ones.
+- After a run that imported images, `mise run image:swap -- remove <regex>`
+  (for example `'lh13326/'`) removes them and their bare `sha256:` refs from
+  every VM. Run it after `restore`, so nothing still uses them.
 - Any other image: for each VM, `incus file push` the archive to `/tmp` and
   run `incus exec local:<vm> -- k3s ctr images import /tmp/<archive>`.
   `k3s ctr` uses the `k8s.io` namespace that kubelet reads.
