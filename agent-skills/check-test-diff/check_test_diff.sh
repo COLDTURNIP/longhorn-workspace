@@ -127,6 +127,9 @@ if [ "$upstream" = true ]; then
     echo "Error: cannot find the merge base of HEAD and '$base_ref'" >&2
     exit 2
   fi
+  # The ref moves when someone fetches; name the commits compared so a report
+  # can be checked against the upstream head the ticket expects.
+  echo "Comparing with ${base_ref#refs/remotes/} at $("${git_cmd[@]}" rev-parse --short "$base_ref"), merge base $("${git_cmd[@]}" rev-parse --short "$base")"
 
   declare -a touched=() grown=()
   while IFS=$'\t' read -r added deleted path; do

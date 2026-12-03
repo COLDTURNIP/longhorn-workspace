@@ -27,7 +27,9 @@ bash agent-skills/check-test-diff/check_test_diff.sh --repo repo/<repo-name> --u
 
 It compares the working tree, committed and uncommitted work alike, with the merge base of
 `HEAD` and the upstream default branch (`--base <ref>` names another base), over `*_test.go`,
-`test_*.py`, and `*_test.py` outside `vendor/`.
+`test_*.py`, and `*_test.py` outside `vendor/`. The first output line names the upstream ref,
+its commit, and the merge base. A fetch moves the ref, so check that commit against the base
+the ticket expects.
 
 - **Exit code 1**: an upstream test file has changed or removed lines, or was deleted. Each
   listed file needs the user's explicit approval for the test cases it touches. Stop and ask;
