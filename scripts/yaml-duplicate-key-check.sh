@@ -132,6 +132,8 @@ if not files:
 # Match ordinary mapping keys and sequence items containing inline mapping keys.
 key_re = re.compile(r"^(?P<indent>[ \t]*)(?P<key>[^#:\-][^:]*?)\s*:\s*(?P<rest>.*)$")
 sequence_re = re.compile(r"^(?P<indent>[ \t]*)-\s*(?P<rest>.*)$")
+# A literal or folded block scalar indicator ("|", ">-", "|2", ...) after a key.
+block_re = re.compile(r"^[|>][-+0-9]*\s*(#.*)?$")
 
 
 def duplicates(lines):
@@ -142,6 +144,9 @@ def duplicates(lines):
     """
     found = []
     stack = [(-1, {}, "")]
+    # Indent of the key that opened a block scalar; its content lines are
+    # text, not keys, until a line at that indent or less.
+    block_indent = None
 
     def path_of(key):
         path = ""
@@ -155,6 +160,10 @@ def duplicates(lines):
     for idx, raw in enumerate(lines, start=1):
         line = raw.rstrip("\n")
         stripped = line.strip()
+        if block_indent is not None:
+            if not stripped or len(line) - len(line.lstrip(" \t")) > block_indent:
+                continue
+            block_indent = None
         if not stripped or stripped.startswith("#"):
             continue
         if stripped in ("---", "..."):
@@ -175,12 +184,18 @@ def duplicates(lines):
             item_keys = {}
             stack.append((sequence_indent, item_keys, "[]"))
             item_rest = sequence.group("rest")
+            if block_re.match(item_rest.strip()):
+                block_indent = sequence_indent
+                continue
             inline_key = key_re.match(" " * (sequence_indent + 2) + item_rest)
             if inline_key:
                 key = inline_key.group("key").strip()
                 item_keys[key] = idx
-                if inline_key.group("rest").strip() == "":
+                inline_rest = inline_key.group("rest").strip()
+                if inline_rest == "":
                     stack.append((sequence_indent + 2, {}, key))
+                elif block_re.match(inline_rest):
+                    block_indent = sequence_indent + 2
             continue
 
         m = key_re.match(line)
@@ -204,6 +219,8 @@ def duplicates(lines):
         rest = m.group("rest").strip()
         if rest == "":
             stack.append((indent, {}, key))
+        elif block_re.match(rest):
+            block_indent = indent
     return found
 
 

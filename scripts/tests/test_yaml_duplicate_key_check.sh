@@ -99,6 +99,36 @@ expect "a file outside Git cannot use --base" 2 "not in a Git repository" --base
 expect "--base needs a value" 2 "--base needs a Git revision" --base
 expect "missing file is reported" 2 "missing file" "$TMP/nowhere.yaml"
 
+# The lines of a block scalar are text, not keys (ticket lh-13326 20: two
+# "curl" lines in a GitHub workflow "run: |" block).
+cat > "$TMP/workflow.yaml" <<'YAML'
+jobs:
+  sync:
+    steps:
+      - name: update
+        run: |
+          curl -fL "https://a" -o a
+          curl -fL "https://b" -o b
+      - name: folded
+        with:
+          body: >-
+            key: one
+            key: two
+        run: echo done
+      - |
+        x: 1
+        x: 2
+YAML
+expect "block scalar lines are not keys" 0 "ok: $TMP/workflow.yaml" "$TMP/workflow.yaml"
+cat > "$TMP/after-block.yaml" <<'YAML'
+a:
+  script: |
+    b: 1
+  b: 2
+  b: 3
+YAML
+expect "keys after a block scalar are still checked" 1 "after-block.yaml:5: a.b" "$TMP/after-block.yaml"
+
 if [ "$fails" -ne 0 ]; then
   printf '%d test(s) failed\n' "$fails"
   exit 1
