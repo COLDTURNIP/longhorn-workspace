@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Hand one ticket file to a fresh Pi session in a new Herdr tab, with a
-# handoff prompt that tells it where to start, what it owns, and how to
-# notify this session when it is done.
+# Hand one ticket file to a fresh Pi session in a new Herdr app tab, run by
+# herdr-core (hc), with a handoff prompt that tells it where to start, what it
+# owns, and how to report to this session when it is done.
 #
 # Usage: agent-skills/ticket-handoff/handoff.sh [options] <ticket-file>
 #
 #   <ticket-file>          ticket/<folder>/issues/NN-<slug>.md
-#   --agent <name>         Herdr name of the new agent (default: impl-NN)
-#   --notify <name>        Herdr name of this session (default: the current
-#                          name of this pane, or scope-<ticket number> after
-#                          renaming the pane to it)
+#   --agent <name>         hc name of the new agent (default: impl-NN)
+#   --notify <address>     hc address that receives the report (default: this
+#                          terminal, $HC_TERMINAL_ID)
 #   --base <repo>=<rev>    a checkout and the commit to build on, such as
 #                          repo/longhorn-manager=709282a7; repeatable
 #   --push                 the user allows pushing the ticket bookmark to origin
@@ -21,17 +20,20 @@
 #   --shared-status        another ticket runs at the same time; STATUS.md is
 #                          shared
 #   --cluster              the ticket uses the shared test cluster
+#   --outlive-parent       keep the agent running when this session ends
+#                          (default: it ends with this session)
 #   --note <text>          one more instruction; repeatable
 #   --skill <name>         skill to start with (default: implement)
-#   --dry-run              print the prompt and the commands, start nothing
+#   --dry-run              print the prompt and the command, start nothing
 #
-# Prints the tab id, the pane id, and the agent name. Requires HERDR_ENV=1.
+# Prints the terminal address, the agent name, the tab id, and the report
+# address. Requires hc and HC_TERMINAL_ID (a terminal run by herdr-core).
 set -euo pipefail
 
 usage() { sed -n '6,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf '%s\n' "$*" >&2; exit 2; }
 
-agent= notify= push=0 cluster=0 skill=implement dry=0 verify=0 rewrite=0 shared=0
+agent= notify= push=0 cluster=0 skill=implement dry=0 verify=0 rewrite=0 shared=0 outlive=0
 bases=() notes=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -43,6 +45,7 @@ while [ $# -gt 0 ]; do
     --rewrite) rewrite=1; shift ;;
     --shared-status) shared=1; shift ;;
     --cluster) cluster=1; shift ;;
+    --outlive-parent) outlive=1; shift ;;
     --note) [ $# -ge 2 ] || usage; notes+=("$2"); shift 2 ;;
     --skill) [ $# -ge 2 ] || usage; skill=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
@@ -64,15 +67,17 @@ base=$(basename "$ticket" .md)
 number=${base%%-*}
 key=$(basename "$folder")
 agent=${agent:-impl-$number}
-[ "$dry" -eq 1 ] || [ "${HERDR_ENV:-}" = 1 ] || die "not inside Herdr (HERDR_ENV is not 1)"
+case $agent in *[!a-z0-9_-]*|'') die "--agent must be 1-32 of a-z 0-9 - _: $agent" ;; esac
+[ ${#agent} -le 32 ] || die "--agent must be 1-32 of a-z 0-9 - _: $agent"
 
-if [ -z "$notify" ] && [ "$dry" -eq 0 ]; then
-  notify=$(herdr agent get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.agent.name // empty')
+if [ "$dry" -eq 0 ]; then
+  command -v hc >/dev/null 2>&1 || die "hc is not on PATH"
+  [ -n "${HC_TERMINAL_ID:-}" ] || die "not in a terminal run by herdr-core (HC_TERMINAL_ID is empty)"
+  if hc get "$agent" >/dev/null 2>&1; then
+    die "a live hc terminal named $agent exists already; pass --agent"
+  fi
 fi
-notify=${notify:-scope-${key%%-[a-z]*}}
-if [ "$dry" -eq 0 ] && herdr agent get "$agent" >/dev/null 2>&1; then
-  die "a Herdr agent named $agent exists already; pass --agent"
-fi
+notify=${notify:-${HC_TERMINAL_ID:-<this terminal>}}
 
 prompt="/skill:$skill $ticket -- Handoff from the scoping session. Read $folder/STATUS.md first, then $folder/spec.md if it exists, the ticket, and the Comments section of the ticket."
 if [ "$verify" -eq 1 ]; then
@@ -109,23 +114,42 @@ else
   prompt+=" Do not push."
 fi
 for n in "${notes[@]}"; do prompt+=" $n"; done
+prompt+=" Subagents: you may start review subagents (skill://code-review, a reviewer design-document review); start no other agents."
 prompt+=" Every live check you could not run goes into a 'Not verified' list in the ticket Comments."
 if [ "$verify" -eq 1 ]; then commits="commits none"; else commits="commits <short ids>"; fi
-prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), notify the scoping session by running exactly: herdr agent prompt $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message saying what it is. Do not wait for a reply."
+prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), report to the scoping session by running exactly: hc send $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message with hc send $notify, saying what it is. Do not wait for a reply."
 
-label="${key%%-[a-z]*} ticket $number"
+label="${key%%-[a-z]*} t$number"
+run_args=(--bg --json --name "$agent" --cwd "$PWD" --label "where=$label")
+[ "$outlive" -eq 0 ] || run_args+=(--outlive-parent)
+
+space=
+if [ "$dry" -eq 0 ]; then
+  space=$(hc get --json "$HC_TERMINAL_ID" 2>/dev/null | jq -r '.labels["herdr.space"] // empty')
+fi
+tab=
+if [ -n "$space" ] || [ "$dry" -eq 1 ]; then
+  tab=tb$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  run_args+=(--label "herdr.space=${space:-<this space>}" --label "herdr.tab=$tab")
+fi
+
 if [ "$dry" -eq 1 ]; then
-  printf 'tab label: %s\nagent: %s\nnotify: %s\n\n%s\n' "$label" "$agent" "$notify" "$prompt"
+  printf 'tab name: %s\nagent: %s\nnotify: %s\ncommand: hc run %s -- pi <prompt>\n\n%s\n' \
+    "$label" "$agent" "$notify" "${run_args[*]}" "$prompt"
   exit 0
 fi
 
-current=$(herdr agent get "$HERDR_PANE_ID" 2>/dev/null | jq -r '.result.agent.name // empty')
-if [ "$current" != "$notify" ]; then
-  herdr agent rename "$HERDR_PANE_ID" "$notify" >/dev/null
+out=$(hc run "${run_args[@]}" -- pi "$prompt")
+address=$(jq -r '.address // empty' <<<"$out")
+[ -n "$address" ] || die "hc run returned no address: $out"
+
+# The app creates the tab when it sees the labels; rename it once it exists.
+if [ -n "$tab" ] && command -v herdr-app >/dev/null 2>&1; then
+  for _ in $(seq 1 20); do
+    if herdr-app do tab.rename "{\"id\":\"$tab\",\"name\":\"$label\"}" 2>/dev/null | jq -e '.ok == true' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+  done
 fi
-tab=$(herdr tab create --workspace "$HERDR_WORKSPACE_ID" --cwd "$PWD" --label "$label" --no-focus)
-tab_id=$(jq -r .result.tab.tab_id <<<"$tab")
-pane=$(jq -r .result.root_pane.pane_id <<<"$tab")
-herdr agent start "$agent" --kind pi --pane "$pane" --timeout 60000 >/dev/null
-herdr agent prompt "$agent" "$prompt" >/dev/null
-printf 'tab=%s pane=%s agent=%s notify=%s\n' "$tab_id" "$pane" "$agent" "$notify"
+printf 'terminal=%s agent=%s tab=%s notify=%s\n' "$address" "$agent" "${tab:-none}" "$notify"
