@@ -92,6 +92,14 @@ published.
   (`go list -m <fork module>@<sha>` prints it). `repo/AGENTS.md` holds the
   rules for that bookmark, including the exception for security fixes: read
   it before the first push.
+- After a rebase or an amend of a pinned sibling, move `<key>-integration`
+  forward to the new tree with a `DO NOT MERGE` child of its old head:
+  `jj new <key>-integration`, `jj restore --from <new commit>`,
+  `jj commit -m "build(deps): DO NOT MERGE - move integration to <new commit>"`,
+  `jj bookmark set <key>-integration -r @-`, then push it and pin that child.
+  Check that its tree equals the new commit
+  (`git rev-parse <child>^{tree} <new commit>^{tree}`). Downstream pins then
+  stay reachable on `origin`.
 - Before publication, in dependency order, replace each `DO NOT MERGE` commit
   with the real version bump of the published sibling, and check that no
   `replace` to a sibling path or a fork is left.

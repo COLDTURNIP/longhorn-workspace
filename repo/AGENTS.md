@@ -12,7 +12,7 @@ This file applies to all work under `repo/` and to every worktree set member und
 
 - For every `repo/*` or `worktree/*` commit message or commit operation, verify the required DCO signoff; never infer or fabricate signer identity.
 - Create Git worktrees and jj workspaces only as worktree set members under `worktree/<key>/` through `skill://worktree-set`; keep `repo/*` free of them. Work in `repo/<name>` when `bash scripts/worktree.sh repos` reports the repository as unsupported (on a new branch or bookmark named after the key), or when the work is already in progress there. Run one ticket at a time in a `repo/<name>` checkout.
-- Before starting, select and record the base: the upstream default branch, or an explicitly chosen stacked parent. Fetch upstream before relying on its state.
+- Before starting, select and record the base: the upstream default branch, or an explicitly chosen stacked parent. Fetch upstream before relying on its state. In a shared `repo/<name>` checkout, fetch only the bookmarks the ticket needs: `jj git fetch --remote upstream --branch master`, `jj git fetch --remote origin --branch <key>`. A plain `jj git fetch` also imports the rewritten bookmarks of other tickets and rebases their workspaces.
 - Keep history linear, without merge commits. Before the first push, fold the branch into a single commit unless the user says otherwise; after it, fixes are child commits.
 - Push a feature branch or bookmark only to `origin`, naming the remote: `jj git push --remote origin --bookmark <key>`.
 - Before each push, commit the work so `@` is empty, then run `bash scripts/pre-push-check.sh --repo <checkout>` (`--base <rev>` for a stacked parent). Push when every gate passes, or when the user has approved each failing item, such as a named upstream test change.
@@ -21,7 +21,7 @@ This file applies to all work under `repo/` and to every worktree set member und
 - Copilot review is opt-in per pull request. Once the user turns it on for a pull request, request it after each push to that pull request (`gh pr edit <n> -R longhorn/<repository> --add-reviewer @copilot`) until they turn it off, and record the setting in the ticket's `STATUS.md`.
 - Verify local state by read-only inspection, never with a temporary commit, a history reset, or a dry-run push.
 - Build an image of a revision without touching the checkout: `bash scripts/build-image-from-rev.sh <checkout> <rev> <repo>/<name>:<tag>`.
-- Read code at a revision without touching the checkout: `git -C repo/<name> show <rev>:<path>` and `git -C repo/<name> grep -n <pattern> <rev> -- <dir>`. A `repo/<name>` checkout can be parked on another ticket's commit, and a bookmark belongs to its repository, not to the workspace root. State the repository, the revision, and these two commands in every delegation brief that reads code.
+- Read code at a revision without touching the checkout: `git -C repo/<name> show <rev>:<path>` and `git -C repo/<name> grep -n <pattern> <rev> -- <dir>`. A `repo/<name>` checkout can be parked on another ticket's commit, and a bookmark belongs to its repository, not to the workspace root. State the repository, the revision, and these two commands in every delegation brief that reads code. For a diagnostic host run on a revision, extract its tree into a new empty directory, not a worktree: `git -C repo/<name> archive <rev> | tar -x -C <dir>`.
 - Implement one ticket at a time with `implement`. `implement-spec` is unsupported until every repository builds from a worktree (longhorn/longhorn#14427).
 
 ## Review and pull request text
