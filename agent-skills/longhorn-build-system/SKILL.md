@@ -79,6 +79,9 @@ published.
   commits. The feature commit carries no `vendor/` or `replace` change. The
   build runs in a container that sees only `vendor/`, so a `replace` without
   the vendored result does not build.
+  The upper-case `DO NOT MERGE` in the header fails the commitlint check
+  (`subject-case`) on purpose: the failed check blocks a merge until the
+  siblings merge and the commit is replaced. Do not change the header.
 - Default, one writer working through the repositories in order:
   `replace github.com/longhorn/<repo> => ../<repo>`. The path points at the
   sibling's working tree, so vendor only when that tree is at the commit you
@@ -100,6 +103,11 @@ published.
   Check that its tree equals the new commit
   (`git rev-parse <child>^{tree} <new commit>^{tree}`). Downstream pins then
   stay reachable on `origin`.
+- Check each pin and each integration move with `scripts/verify-pin.sh`:
+  `pin <consumer> <rev> github.com/longhorn/<repo> repo/<repo> <fork-rev>`
+  checks the pseudo-version (hash and UTC time) and that every vendored file
+  equals the fork commit; `integration <checkout> <integration-rev> <pr-head>
+  <old-integration-rev>` checks the tree and the forward move.
 - Before publication, in dependency order, replace each `DO NOT MERGE` commit
   with the real version bump of the published sibling, and check that no
   `replace` to a sibling path or a fork is left.
@@ -222,6 +230,22 @@ create a Make target automatically, but only rely on that when the Makefile uses
 4. Reproduce with the same Make target before using host-side shortcuts.
 5. If the target uses `docker run`, check required privileges and mounts such as
    `/dev`, `/proc`, `/sys`, `/tmp`, or bind propagation.
+
+On this workstation, containers on the default Docker network have no
+outbound TCP (`~/.pi/agent/AGENTS.md`), and Buildx steps that download
+packages fail. A target without `--builder` takes `--network host` on its
+`docker buildx build` command. A target that runs Buildx through the named
+builder `$(MACHINE)` (`MACHINE := longhorn`; for example go-common-libs
+`make ci`) does not: use the host-network builder `longhorn-hostnet` through
+the Make variable, without a Makefile change, and report it as a deviation:
+
+```bash
+docker buildx inspect longhorn-hostnet >/dev/null 2>&1 ||
+  docker buildx create --name longhorn-hostnet --driver docker-container \
+    --driver-opt network=host \
+    --buildkitd-flags '--allow-insecure-entitlement security.insecure --allow-insecure-entitlement network.host'
+make MACHINE=longhorn-hostnet ci
+```
 
 Common Buildx checks:
 
