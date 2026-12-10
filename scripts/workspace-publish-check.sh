@@ -13,11 +13,14 @@
 #   content   added lines and commit messages hold no home path, private key,
 #             credential assignment, or private or CGNAT IPv4 address
 #   ascii     added lines are ASCII-only (ascii-added-lines.sh)
+#   untracked no untracked file under agent-skills/, agents/, scripts/, or
+#             docs/agents/ in the working copy (jj tracks new files there
+#             only after `jj file track`)
 #
 # Exit codes: 0 all gates pass, 1 a gate fails, 2 usage error.
 set -euo pipefail
 
-usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 base=origin/main
 rev=HEAD
 while [ $# -gt 0 ]; do
@@ -72,6 +75,18 @@ if bash "$ws/agent-skills/ascii-scanner/ascii-added-lines.sh" --base "$base" --r
   echo "ok    ascii: added lines are ASCII-only"
 else
   echo "FAIL  ascii: run agent-skills/ascii-scanner/ascii-added-lines.sh --base $base --repo $ws"; fail=1
+fi
+
+# untracked
+if command -v jj >/dev/null && [ -d "$ws/.jj" ]; then
+  untracked=$(jj -R "$ws" status 2>/dev/null | sed -n 's/^? //p' | grep -E '^(agent-skills|agents|scripts|docs/agents)/' || true)
+else
+  untracked=$(git ls-files --others --exclude-standard -- agent-skills agents scripts docs/agents)
+fi
+if [ -n "$untracked" ]; then
+  echo "FAIL  untracked: files that the push would miss (jj file track <path>):"; sed 's/^/        /' <<<"$untracked"; fail=1
+else
+  echo "ok    untracked: no untracked file under the published paths"
 fi
 
 exit $fail

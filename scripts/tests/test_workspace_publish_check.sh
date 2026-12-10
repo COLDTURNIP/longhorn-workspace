@@ -50,5 +50,7 @@ new_ws; commit_file scripts/a.sh "$credential"; check "credential blocked" 1 run
 new_ws; commit_file scripts/a.sh "token: <your-token>"; check "credential placeholder allowed" 0 run; rm -rf "$W"
 new_ws; commit_file scripts/a.sh "ok" "fix: path $home_path"; check "home path in message blocked" 1 run; rm -rf "$W"
 
+new_ws; mkdir -p "$W/agent-skills/new"; echo x > "$W/agent-skills/new/SKILL.md"; check "untracked skill file blocked" 1 run; rm -rf "$W"
+
 printf '%d passed, %d failed\n' "$pass" "$failed"
 [ "$failed" -eq 0 ]
