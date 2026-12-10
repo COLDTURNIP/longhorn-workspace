@@ -12,7 +12,13 @@ ticket/*
 !ticket/AGENTS.md
 worktree/*
 !worktree/AGENTS.md
-docs/
+# Local context: docs other than the agent workflow docs, the domain glossary
+docs/*
+!docs/agents/
+/GLOSSARY.md
+/.safety-ref
+tool/*
+!tool/repo_update.sh
 
 .tmp
 .idea
