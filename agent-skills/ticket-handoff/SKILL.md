@@ -55,8 +55,11 @@ bash agent-skills/ticket-handoff/handoff.sh --base repo/<name>=<commit> \
 Two tickets run at the same time only when they write to different
 checkouts and only one of them uses the test cluster.
 
-The agent may start review subagents (`skill://code-review`, a `reviewer`
-design-document review) and no other agents.
+Before it pushes or reports, a code ticket runs `skill://code-review` on its
+diff (the Standards axis also applies `docs/agents/review-standards.md`),
+fixes the findings in scope, and lists the others in the ticket Comments.
+It may also start a `reviewer` design-document review; it starts no other
+agents.
 
 While the new session runs it owns `STATUS.md` (shares it, with
 `--shared-status`); this session writes only to ticket `## Comments` (rule
@@ -76,9 +79,14 @@ work itself, not the summary:
 - the diff of each commit, and that it is on the expected base and pushed if
   allowed; without `--push`, push it yourself once you accept it, and check
   `git ls-remote origin`;
+- the `code-review` result in the ticket Comments: every finding is fixed or
+  listed with a reason; without it, run `skill://code-review` yourself
+  before you accept;
 - for a rewrite, that the patch or tree matches the old commit where the
   ticket asked for no code change, and that a `<key>-integration` bookmark
-  only moved forward;
+  only moved forward (`bash scripts/verify-pin.sh integration ...`);
+- for a pin of a sibling commit, `bash scripts/verify-pin.sh pin ...` on the
+  consumer head;
 - the package tests of the changed code, rerun here; the full suite on the
   agent's word only when its log shows it;
 - the live logs it cites, by their result lines;
@@ -93,6 +101,9 @@ into the ticket `## Comments`.
 A blocked agent waits for a decision. Ask the user, write the decision into
 the ticket Comments, then tell the agent: `hc send <agent> "<decision; see
 the ticket Comments>"`.
+
+When an accepted ticket pushed to a pull request, start the Copilot loop of
+`docs/agents/copilot-review.md` for that pull request.
 
 Done when the review is reported. End the finished agent with
 `hc kill <agent>`; its tab closes. Then hand off the next ticket.

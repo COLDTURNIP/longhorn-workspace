@@ -114,7 +114,7 @@ else
   prompt+=" Do not push."
 fi
 for n in "${notes[@]}"; do prompt+=" $n"; done
-prompt+=" Subagents: you may start review subagents (skill://code-review, a reviewer design-document review); start no other agents."
+prompt+=" Review: for a code change, before you push or report, run skill://code-review on your diff (its Standards axis also applies docs/agents/review-standards.md), fix the findings in scope, and list the others with a reason in the ticket Comments. You may also start a reviewer design-document review; start no other agents."
 prompt+=" Every live check you could not run goes into a 'Not verified' list in the ticket Comments."
 if [ "$verify" -eq 1 ]; then commits="commits none"; else commits="commits <short ids>"; fi
 prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), report to the scoping session by running exactly: hc send $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message with hc send $notify, saying what it is. Do not wait for a reply."
