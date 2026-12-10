@@ -35,12 +35,32 @@ Copilot review on the current head.
 
 ## 2. Check every finding
 
-For each open Copilot thread, find the facts yourself; never ask the user
-for a fact. Read the code at the pull request head, and check the settled
-decisions: the decision lines in the ticket `STATUS.md` and
-`decision-log.md`, the LEP, and earlier replies on the pull request.
-Dispatch a subagent with a fresh context when a check needs a long search.
-Then put the finding in one class:
+For each open Copilot thread, find the facts; never ask the user for a fact.
+Check the code at the pull request head and the settled decisions: the
+decision lines in the ticket `STATUS.md` and `decision-log.md`, the LEP,
+and earlier replies on the pull request.
+
+Keep the code reading out of this session: when the round has more than one
+thread, or one thread needs more than a few file reads, delegate the check
+of the round to one `reviewer` subagent per pull request (it reads with a
+shell, and it can judge a claim). Do not use `scout` for a check that needs
+a judgement; use it only for a lookup with a known start. Give the
+reviewer, for each thread:
+
+- the repository, the checkout, and the pull request head revision;
+- the comment id and the full Copilot text;
+- the start points: the file and line of the comment, and the related
+  files you know;
+- the read commands `git -C repo/<name> show <rev>:<path>` and
+  `git -C repo/<name> grep -n <pattern> <rev> -- <dir>`;
+- the settled decisions that may apply (paths and lines).
+
+Ask for: per thread, the class below, the evidence (file, line, quoted
+code), and for class A a reply text; for a "not found", the places it
+searched. Check the evidence of each class A item before you post it, and
+read the code yourself for any item whose evidence is thin.
+
+Then put each finding in one class:
 
 - **A - not valid or already decided.** The claim is false for the current
   code, or it repeats a settled decision. Reply with the evidence or the
