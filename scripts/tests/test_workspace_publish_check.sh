@@ -16,6 +16,7 @@ new_ws() {
   mkdir -p "$W/scripts" "$W/agent-skills"
   cp "$src/scripts/workspace-publish-check.sh" "$W/scripts/"
   cp -r "$src/agent-skills/ascii-scanner" "$W/agent-skills/"
+  cp -r "$src/agent-skills/commit-message" "$W/agent-skills/"
   git -C "$W" init -q -b main
   git -C "$W" -c user.email=t@example.com -c user.name=t add -A
   git -C "$W" -c user.email=t@example.com -c user.name=t commit -q -m base
@@ -49,6 +50,14 @@ new_ws; commit_file scripts/a.sh "ip 192.0.2.10 and 2001:db8::1"; check "documen
 new_ws; commit_file scripts/a.sh "$credential"; check "credential blocked" 1 run; rm -rf "$W"
 new_ws; commit_file scripts/a.sh "token: <your-token>"; check "credential placeholder allowed" 0 run; rm -rf "$W"
 new_ws; commit_file scripts/a.sh "ok" "fix: path $home_path"; check "home path in message blocked" 1 run; rm -rf "$W"
+new_ws; commit_file scripts/a.sh "ok" "fix: x
+
+longhorn/longhorn-13050"; check "issue key without # allowed" 0 run; rm -rf "$W"
+for ref in "longhorn/longhorn#13050" "see #12" "GH-12" "https://github.com/longhorn/go-common-libs/pull/237"; do
+  new_ws; commit_file scripts/a.sh "ok" "fix: x
+
+$ref"; check "cross-reference in message blocked: $ref" 1 run; rm -rf "$W"
+done
 
 new_ws; mkdir -p "$W/agent-skills/new"; echo x > "$W/agent-skills/new/SKILL.md"; check "untracked skill file blocked" 1 run; rm -rf "$W"
 

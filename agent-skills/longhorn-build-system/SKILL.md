@@ -76,7 +76,9 @@ published.
   commit: `build(deps): DO NOT MERGE - vendor local <siblings>`. It holds the
   `go.mod` `replace` directives and the regenerated `go.sum` and `vendor/`
   (`go mod tidy`, `go mod vendor`), and its message names the exact sibling
-  commits. The feature commit carries no `vendor/` or `replace` change. The
+  commits by commit id; name a sibling pull request as
+  `longhorn/go-common-libs-237`, never with `#` (`skill://commit-message`).
+  The feature commit carries no `vendor/` or `replace` change. The
   build runs in a container that sees only `vendor/`, so a `replace` without
   the vendored result does not build.
   The upper-case `DO NOT MERGE` in the header fails the commitlint check

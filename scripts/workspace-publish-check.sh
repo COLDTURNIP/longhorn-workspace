@@ -13,6 +13,8 @@
 #   content   added lines and commit messages hold no home path, private key,
 #             credential assignment, or private or CGNAT IPv4 address
 #   ascii     added lines are ASCII-only (ascii-added-lines.sh)
+#   refs      commit messages hold no GitHub issue or pull request cross-reference
+#             (agent-skills/commit-message/issue-ref-check.sh)
 #   untracked no untracked file under agent-skills/, agents/, scripts/, or
 #             docs/agents/ in the working copy (jj tracks new files there
 #             only after `jj file track`)
@@ -20,7 +22,7 @@
 # Exit codes: 0 all gates pass, 1 a gate fails, 2 usage error.
 set -euo pipefail
 
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 base=origin/main
 rev=HEAD
 while [ $# -gt 0 ]; do
@@ -75,6 +77,19 @@ if bash "$ws/agent-skills/ascii-scanner/ascii-added-lines.sh" --base "$base" --r
   echo "ok    ascii: added lines are ASCII-only"
 else
   echo "FAIL  ascii: run agent-skills/ascii-scanner/ascii-added-lines.sh --base $base --repo $ws"; fail=1
+fi
+
+# refs
+refs=''
+for c in $(git rev-list --reverse "$base..$rev"); do
+  if ! out=$(git log -1 --format=%B "$c" | bash "$ws/agent-skills/commit-message/issue-ref-check.sh" - 2>&1); then
+    refs+="${c:0:12}: $out"$'\n'
+  fi
+done
+if [ -n "$refs" ]; then
+  echo "FAIL  refs: write <owner>/<repo>-<number>, such as longhorn/longhorn-13050:"; printf '%s' "$refs" | sed 's/^/        /'; fail=1
+else
+  echo "ok    refs: no GitHub issue or pull request cross-reference in a commit message"
 fi
 
 # untracked

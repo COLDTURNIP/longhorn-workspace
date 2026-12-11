@@ -7,7 +7,8 @@
 # Checks HEAD of <checkout> (under jj, HEAD is @-) against the merge base of
 # HEAD and the upstream default branch, or against <git-rev>:
 #   working copy  no tracked change outside HEAD (it would not be pushed)
-#   commits       no merge commit, a Signed-off-by trailer, an ASCII message
+#   commits       no merge commit, a Signed-off-by trailer, an ASCII message,
+#                 no GitHub issue or pull request cross-reference in the message
 #   ascii         the added lines of the changed files (vendor/ excluded)
 #   tests         check-test-diff --upstream: changed or removed upstream tests
 #   go imports    go-import-check, when Go files or go.mod changed
@@ -17,7 +18,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '5,16p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,17p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
 repo="" base_arg=""
 while [ $# -gt 0 ]; do
@@ -94,13 +95,17 @@ else
       printf '%s: no Signed-off-by trailer\n' "${c:0:12}"
       commit_fail=1
     fi
+    if ! out=$(printf '%s\n' "$msg" | bash "$ws/agent-skills/commit-message/issue-ref-check.sh" - 2>&1); then
+      printf '%s: %s\n' "${c:0:12}" "$out"
+      commit_fail=1
+    fi
     if ! out=$(printf '%s\n' "$msg" | bash "$ws/agent-skills/ascii-scanner/ascii-checker.sh" --commit-message - 2>&1); then
       printf '%s: message is not ASCII-only\n%s\n' "${c:0:12}" "$out"
       commit_fail=1
     fi
   done
   if [ "$commit_fail" -eq 0 ]; then
-    record commits ok "$count commit(s): linear, signed off, ASCII messages"
+    record commits ok "$count commit(s): linear, signed off, ASCII messages, no issue cross-reference"
   else
     record commits FAIL "see the commits section"
   fi

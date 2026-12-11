@@ -36,6 +36,8 @@ SLUG_MAX=40
 REPO_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$'
 ISSUE_REPO=longhorn/longhorn
 FIX_ISSUE_REF=longhorn/longhorn#14427
+# The same issue as a commit message writes it (skill://commit-message).
+FIX_COMMIT_REF=longhorn/longhorn-14427
 JJ=(jj --color=never --no-pager)
 
 # Repositories whose Makefile builds fail or pass silently from a worktree
@@ -1122,10 +1124,11 @@ fix_hint() {
   local r=$1 repo trunk
   repo=$(repo_dir "$r")
   if [ -d "$repo/.jj" ] && command -v jj >/dev/null 2>&1; then
-    jjq "$repo" log --no-graph --limit 1 -r "::trunk() & description(substring:\"$FIX_ISSUE_REF\")" \
+    jjq "$repo" log --no-graph --limit 1 \
+      -r "::trunk() & (description(substring:\"$FIX_ISSUE_REF\") | description(substring:\"$FIX_COMMIT_REF\"))" \
       -T 'commit_id.short()' 2>/dev/null || true
   elif trunk=$(git_trunk_ref "$r"); then
-    git -C "$repo" log -1 --format=%h --grep "$FIX_ISSUE_REF" --fixed-strings "$trunk" 2>/dev/null || true
+    git -C "$repo" log -1 --format=%h --grep "$FIX_ISSUE_REF" --grep "$FIX_COMMIT_REF" --fixed-strings "$trunk" 2>/dev/null || true
   fi
 }
 

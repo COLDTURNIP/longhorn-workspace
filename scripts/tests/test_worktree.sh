@@ -325,6 +325,14 @@ jjq foo bookmark forget 124-mv movable >/dev/null
 # --- repos -----------------------------------------------------------------
 check "repos marks unsupported" test "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-manager") | .supported')" = false
 check "repos fix hint" test -n "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-manager") | .fix_commit_on_trunk // empty')"
+make_jj_repo longhorn-engine master
+seed="$TEMP/seed-longhorn-engine"
+commit_file "$seed" fix.txt fix "fix(build): pass version via build args
+
+longhorn/longhorn-14427"
+git -C "$seed" push -q "$TEMP/up-longhorn-engine.git" master
+jj -R "$W/repo/longhorn-engine" git fetch --remote upstream >/dev/null 2>&1
+check "repos fix hint, commit form" test -n "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-engine") | .fix_commit_on_trunk // empty')"
 check "repos marks supported" test "$(wt repos --json | jq -r '.[] | select(.repo == "foo") | .supported')" = true
 
 # --- final state -------------------------------------------------------------

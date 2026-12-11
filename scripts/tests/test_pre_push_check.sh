@@ -50,7 +50,7 @@ commit() { # <repo> <message> <body>
 # A clean change: a new file, signed off.
 r=$TMP/clean; new_repo "$r"
 printf 'hello\n' > "$r/new.txt"
-commit "$r" "feat: add new" "longhorn/longhorn#1
+commit "$r" "feat: add new" "longhorn/longhorn-1
 
 Add a file.
 
@@ -61,9 +61,18 @@ expect "yaml skipped when unchanged" 0 "yaml          skip" --repo "$r"
 # No signoff.
 r=$TMP/nosob; new_repo "$r"
 printf 'hello\n' > "$r/new.txt"
-commit "$r" "feat: add new" "longhorn/longhorn#1"
+commit "$r" "feat: add new" "longhorn/longhorn-1"
 expect "missing signoff fails" 1 "no Signed-off-by trailer" --repo "$r"
 
+# GitHub cross-references in the message.
+for ref in "longhorn/longhorn#1" "Fix #12." "https://github.com/longhorn/longhorn/issues/1"; do
+  r=$TMP/ref-${#ref}; new_repo "$r"
+  printf 'hello\n' > "$r/new.txt"
+  commit "$r" "feat: add new" "$ref
+
+$SOB"
+  expect "cross-reference fails: $ref" 1 "GitHub cross-reference" --repo "$r"
+done
 # Non-ASCII commit message.
 r=$TMP/msg; new_repo "$r"
 printf 'hello\n' > "$r/new.txt"

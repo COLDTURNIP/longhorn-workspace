@@ -49,9 +49,11 @@ Rules:
    - Treat branch names, bookmarks, ticket folder names, and existing commit text as hints, not proof.
    - If available evidence identifies multiple issues or no issue, ask the user for the corresponding issue URL before drafting.
 
-3. Derive the issue key from the verified issue: the GitHub cross-reference `<owner>/<repository>#<number>`, the form `repo/longhorn-manager/AGENTS.md` requires and upstream history uses.
-   - `https://github.com/longhorn/longhorn/issues/12345` becomes `longhorn/longhorn#12345`.
-   - `https://github.com/rancher/suse-storage-mgmt/issues/123` becomes `rancher/suse-storage-mgmt#123`.
+3. Derive the issue key from the verified issue: `<owner>/<repository>-<number>`.
+   - `https://github.com/longhorn/longhorn/issues/12345` becomes `longhorn/longhorn-12345`.
+   - `https://github.com/rancher/suse-storage-mgmt/issues/123` becomes `rancher/suse-storage-mgmt-123`.
+   - Never write `<owner>/<repository>#<number>`, `#<number>`, `GH-<number>`, or a GitHub issue, pull request, or discussion URL anywhere in the message. This also applies to a related pull request: write `longhorn/go-common-libs-237`. GitHub adds an entry to the timeline of the referenced issue or pull request for each push, rebase, or amend of the commit, which floods it (reviewer request: https://github.com/longhorn/longhorn/issues/13050#issuecomment-7580913521).
+   - Upstream rules still show `longhorn/longhorn#1234` for commits (`longhorn/longhorn` CONTRIBUTING.md and the `AGENTS.md` of several repositories). For commit messages, this rule overrides them. Pull request bodies, issues, and comments keep `Issue longhorn/longhorn#<number>`.
    - For a tracker outside GitHub, use its documented project key. If none is documented, ask the user rather than inventing one.
 
 4. Draft the header from the diff.
@@ -69,6 +71,7 @@ Rules:
    - Confirm the first non-empty body line exactly equals the verified issue key.
    - Confirm the key maps back to the verified issue URL.
    - Confirm the message describes the full diff and contains only ASCII.
+   - Confirm that `issue-ref-check.sh` in this skill's directory passes on the message (`bash agent-skills/commit-message/issue-ref-check.sh <file>`, or the message on stdin). `scripts/pre-push-check.sh` and `scripts/workspace-publish-check.sh` run the same check.
    - Confirm trailer spelling, capitalization, name, and email.
    - When asked only to draft, return the message without executing a VCS command.
 
@@ -81,7 +84,7 @@ Verified issue: `https://github.com/longhorn/longhorn/issues/12345`
 ```text
 fix(security): prevent unauthorized volume secret access
 
-longhorn/longhorn#12345
+longhorn/longhorn-12345
 
 Authorize the request before loading the volume encryption secret.
 
