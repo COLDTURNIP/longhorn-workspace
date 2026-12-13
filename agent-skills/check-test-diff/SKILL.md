@@ -5,7 +5,7 @@ description: >
   to list every upstream test file with changed or removed lines; also guards against deleted
   or heavily cut *_test.go files in the current diff.
 metadata:
-  version: "0.3"
+  version: "0.4"
   impact: High
   tags: ["tests", "diff", "guard", "qa"]
 ---
@@ -16,8 +16,9 @@ Two checks on test files. Neither runs tests.
 
 ## Upstream check: was an existing test case touched?
 
-The workspace rule allows new test files and new test cases, and requires the user's explicit
-approval to modify or delete an existing test case. An existing test case is one that is on the
+The workspace rule puts each test into the test file of the source file it tests, as a new
+test function or as new rows of an existing table, and requires the user's explicit approval
+to modify or delete an existing test case. An existing test case is one that is on the
 repository's upstream default branch. Test cases added on the current unpublished branch are
 not existing ones.
 
@@ -35,8 +36,9 @@ the ticket expects.
   listed file needs the user's explicit approval for the test cases it touches. Stop and ask;
   do not treat an earlier approval for another case as covering it.
 - **Exit code 0**: no upstream test file lost or changed lines. Files that only gained lines are
-  listed for information: new cases are fine, but lines added inside an existing case or a
-  shared fixture change existing cases too and still need approval. Read those hunks.
+  listed for information. A new test function and a new row of a table are new cases, and they
+  belong in these files. Lines added inside an existing row, a shared runner, or a fixture
+  change existing cases and still need approval. Read those hunks.
 - **Exit code 2**: no upstream ref or merge base was found; pass `--base <ref>`.
 
 ## Diff check: was a test file deleted or cut?

@@ -148,8 +148,8 @@ if [ "$upstream" = true ]; then
     ':(exclude)vendor' 2>/dev/null || true)
 
   if [ "${#grown[@]}" -gt 0 ]; then
-    echo "Upstream test files that only gained lines since ${base_ref#refs/remotes/} (new cases are fine;"
-    echo "lines added inside an existing case or a shared fixture still need approval):"
+    echo "Upstream test files that only gained lines since ${base_ref#refs/remotes/} (new test functions and new"
+    echo "table rows are fine; lines added inside an existing row, a shared runner, or a fixture still need approval):"
     for entry in "${grown[@]}"; do
       echo "  - $entry"
     done
