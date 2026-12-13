@@ -9,14 +9,17 @@
 # `git diff <git-rev>`, plus untracked files, which count as added in full.
 # vendor/ is excluded unless pathspecs are given. Findings keep the real file,
 # line, and column, so a character that was already there at <git-rev> is not
-# reported. Exit status as ascii-checker.sh: 0 clean, 1 findings, 2 usage.
+# reported. That also holds for an existing line that the change rewrites: in
+# the added line of a hunk that is most like a removed line of that hunk, the
+# characters of the removed line are not reported.
+# Exit status as ascii-checker.sh: 0 clean, 1 findings, 2 usage.
 
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 CHECKER="$SCRIPT_DIR/ascii-checker.sh"
 
-usage() { sed -n '5,13p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,15p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
 base="" repo="."
 pathspecs=()
@@ -46,34 +49,65 @@ prefix=$(python3 -I -c 'import os,sys; print(os.path.relpath(sys.argv[1]))' "$to
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-git -C "$top" -c core.quotepath=off diff -U0 --no-color --no-ext-diff --diff-filter=ACMRT \
-  "$base" -- "${pathspecs[@]}" > "$tmp/diff"
+git -C "$top" -c core.quotepath=off diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ \
+  --diff-filter=ACMRT "$base" -- "${pathspecs[@]}" > "$tmp/diff"
 git -C "$top" -c core.quotepath=off ls-files -z --others --exclude-standard \
   -- "${pathspecs[@]}" > "$tmp/untracked"
 
 # Write a copy of each changed file below $tmp/tree in which every line the
 # change did not add is blank, so line numbers stay those of the real file.
+# In an added line that rewrites a removed line, a space replaces each
+# non-ASCII character that the removed line has: the change did not bring it.
 python3 -I - "$top" "$tmp" <<'PY'
+import difflib
 import os
 import re
 import sys
 
 top, tmp = sys.argv[1], sys.argv[2]
 added = {}
-current = None
+hunks = []  # [file, first added line, removed lines, added lines]
+current, header, live = None, False, None
 hunk = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 with open(os.path.join(tmp, "diff"), "rb") as f:
     for line in f:
-        if line.startswith(b"+++ "):
+        if line.startswith(b"diff --git "):
+            current, header, live = None, True, None
+        elif header and line.startswith(b"+++ "):
             name = line[4:].rstrip(b"\n")
             current = None if name == b"/dev/null" else name[2:].decode("utf-8", "surrogateescape")
             if current is not None:
                 added.setdefault(current, set())
+        elif line.startswith(b"@@ "):  # with -U0, a content line starts with "+", "-", or "\"
+            header, live = False, None
+            m = hunk.match(line)
+            if m and current is not None:
+                start, count = int(m.group(1)), int(m.group(2) or b"1")
+                added[current].update(range(start, start + count))
+                live = [current, start, [], []]
+                hunks.append(live)
+        elif live is not None and line[:1] in (b"-", b"+"):
+            live[2 if line[:1] == b"-" else 3].append(line[1:].decode("utf-8", "surrogateescape"))
+
+# Pair each removed line that has non-ASCII characters with the added line of
+# its hunk that is most like it. That added line rewrites it and keeps those
+# characters; every other added line is new text.
+inherited = {}  # file -> {added line number: characters of the rewritten line}
+for name, start, old_lines, new_lines in hunks:
+    taken = set()
+    for old in old_lines:
+        characters = {ch for ch in old if ord(ch) > 127}
+        if not characters:
             continue
-        m = hunk.match(line)
-        if m and current is not None:
-            start, count = int(m.group(1)), int(m.group(2) or b"1")
-            added[current].update(range(start, start + count))
+        best, best_ratio = None, 0.5
+        for index, new in enumerate(new_lines):
+            if index not in taken:
+                ratio = difflib.SequenceMatcher(None, old, new, autojunk=False).ratio()
+                if ratio > best_ratio:
+                    best, best_ratio = index, ratio
+        if best is not None:
+            taken.add(best)
+            inherited.setdefault(name, {}).setdefault(start + best, set()).update(characters)
 
 with open(os.path.join(tmp, "untracked"), "rb") as f:
     for name in f.read().split(b"\0"):
@@ -88,7 +122,16 @@ for rel, lines in sorted(added.items()):
     with open(src, "rb") as f:
         content = f.read().splitlines(keepends=True)
     if lines is not None:
-        content = [c if i in lines else b"\n" for i, c in enumerate(content, start=1)]
+        keep = inherited.get(rel, {})
+        masked = []
+        for number, line in enumerate(content, start=1):
+            if number not in lines:
+                line = b"\n"
+            elif keep.get(number):
+                text = line.decode("utf-8", "surrogateescape")
+                line = "".join(" " if ch in keep[number] else ch for ch in text).encode("utf-8", "surrogateescape")
+            masked.append(line)
+        content = masked
     dst = os.path.join(tmp, "tree", rel)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with open(dst, "wb") as f:

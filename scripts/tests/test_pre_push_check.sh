@@ -13,6 +13,12 @@ fails=0
 expect() { # <name> <expected status> <expected text or ""> <args...>
   local name=$1 want=$2 text=$3 got out
   shift 3
+  # A case that does not test the review gate skips it. RAW=1 passes the
+  # arguments as they are.
+  case "${RAW:-0} $* " in
+    1\ *|*" --review "*|*" --no-review "*) ;;
+    *" --repo "*) set -- "$@" --no-review "not under test" ;;
+  esac
   set +e
   out=$(bash "$CHECK" "$@" 2>&1)
   got=$?
@@ -136,6 +142,148 @@ expect "explicit base works" 0 "commits:    1" --repo "$r" --base HEAD~1
 # Usage errors.
 expect "missing --repo" 2 "Usage"
 expect "not a checkout" 2 "not a Git checkout" --repo "$TMP/none"
+
+# The review gate: a record that names the tree of HEAD, or a reason.
+r=$TMP/review; new_repo "$r"
+printf 'hello\n' > "$r/new.txt"
+commit "$r" "feat: add new" "$SOB"
+tree=$(git -C "$r" rev-parse 'HEAD^{tree}')
+RAW=1 expect "no review flag fails" 1 "review        FAIL no --review" --repo "$r"
+printf 'Notes.\n- Review review tree %s: no finding.\n' "${tree:0:8}" > "$TMP/review-ok.md"
+expect "review record of the tree passes" 0 "review        ok" --repo "$r" --review "$TMP/review-ok.md"
+printf -- '- Review review tree 00000000: no finding.\n' > "$TMP/review-old.md"
+expect "review record of another tree fails" 1 "no Review line for tree ${tree:0:8}" --repo "$r" --review "$TMP/review-old.md"
+expect "missing review file fails" 1 "no such file" --repo "$r" --review "$TMP/none.md"
+printf -- '- Review review tree %s: <result>\n' "${tree:0:8}" > "$TMP/review-template.md"
+expect "review line without a result fails" 1 "no Review line for tree ${tree:0:8}" --repo "$r" --review "$TMP/review-template.md"
+expect "no-review shows the reason" 0 "review        skip no review: pin only" --repo "$r" --no-review "pin only"
+expect "review and no-review exclude each other" 2 "exclude each other" --repo "$r" --review "$TMP/review-ok.md" --no-review "pin only"
+
+new_go_repo() { # <dir>: a Go repository whose upstream/master has gopkg/foo.go and its test
+  local repo=$1
+  new_repo "$repo"
+  printf 'module example.com/x\n\ngo 1.22\n' > "$repo/go.mod"
+  mkdir -p "$repo/gopkg"
+  printf 'package gopkg\n\n// Foo returns one.\nfunc Foo() int { return 1 }\n' > "$repo/gopkg/foo.go"
+  printf 'package gopkg\n\nimport "testing"\n\nfunc TestFoo(t *testing.T) {\n\tif Foo() != 1 {\n\t\tt.Fatal("want 1")\n\t}\n}\n' > "$repo/gopkg/foo_test.go"
+  commit "$repo" "chore: add gopkg" "$SOB"
+  git -C "$repo" update-ref refs/remotes/upstream/master HEAD
+}
+
+# An added Go test file that is named after a feature, not after a source file.
+r=$TMP/testfile; new_go_repo "$r"
+printf 'package gopkg\n\nimport "testing"\n\nfunc TestFeatureWorks(t *testing.T) {\n\t_ = Foo()\n}\n' > "$r/gopkg/feature_test.go"
+commit "$r" "test: add a feature test" "$SOB"
+expect "test file named after a feature fails" 1 "test files    FAIL" --repo "$r"
+expect "test name with no package symbol gets a note" 1 "note: gopkg/feature_test.go: TestFeatureWorks" --repo "$r"
+
+# An added source file with its own test file, and a file of test helpers.
+r=$TMP/testfile-ok; new_go_repo "$r"
+printf 'package gopkg\n\n// Bar returns two.\nfunc Bar() int { return 2 }\n' > "$r/gopkg/bar.go"
+printf 'package gopkg\n\nimport "testing"\n\nfunc TestBar(t *testing.T) {\n\tif Bar() != 2 {\n\t\tt.Fatal("want 2")\n\t}\n}\n' > "$r/gopkg/bar_test.go"
+printf 'package gopkg\n\nfunc fakeValue() int { return 2 }\n' > "$r/gopkg/fake_test.go"
+commit "$r" "feat: add bar" "$SOB"
+expect "test file named after its source passes" 0 "test files    ok" --repo "$r"
+
+# An upstream line that changes only in its non-ASCII characters.
+r=$TMP/upstream-text; new_go_repo "$r"
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "chore: add baz" "$SOB"
+git -C "$r" update-ref refs/remotes/upstream/master HEAD
+printf 'package gopkg\n\n// Baz maps a -> b.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "style: use ASCII" "$SOB"
+expect "character-only change of an upstream line fails" 1 "upstream text FAIL" --repo "$r"
+
+# An upstream line that the change rewrites keeps its non-ASCII character.
+r=$TMP/upstream-kept; new_go_repo "$r"
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "chore: add baz" "$SOB"
+git -C "$r" update-ref refs/remotes/upstream/master HEAD
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b, and b \xe2\x86\x92 c.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "docs: say more about baz" "$SOB"
+expect "rewritten upstream line keeps its character" 0 "ascii         ok" --repo "$r"
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b \xe2\x80\x94 always.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "docs: say more about baz again" "$SOB"
+expect "new non-ASCII character in a rewritten line fails" 1 "ascii         FAIL" --repo "$r"
+
+# A new line in the hunk of a rewritten line does not keep that character.
+r=$TMP/upstream-new-line; new_go_repo "$r"
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "chore: add baz" "$SOB"
+git -C "$r" update-ref refs/remotes/upstream/master HEAD
+printf 'package gopkg\n\n// Baz maps a \xe2\x86\x92 b, always.\n// A new line: c \xe2\x86\x92 d.\nfunc Baz() int { return 3 }\n' > "$r/gopkg/baz.go"
+commit "$r" "docs: say more about baz" "$SOB"
+expect "new line beside a rewritten line fails" 1 "gopkg/baz.go:4:" --repo "$r"
+
+# An upstream line that changes only in spacing gets a note and passes.
+r=$TMP/spacing; new_go_repo "$r"
+printf 'package gopkg\n\n// Foo returns one.\nfunc Foo() int  { return 1 }\n' > "$r/gopkg/foo.go"
+commit "$r" "style: change spacing" "$SOB"
+expect "spacing-only change gets a note" 0 "note: gopkg/foo.go: 1 existing line(s) change only in spacing" --repo "$r"
+
+# A new field that nothing reads, and a new function that only a test calls.
+if command -v go >/dev/null 2>&1; then
+  r=$TMP/unread-field; new_go_repo "$r"
+  printf 'package gopkg\n\ntype box struct {\n\tsize  int\n\tcolor string\n}\n\nfunc newBox() *box { return &box{size: 1, color: "red"} }\n\n// Size returns the size of a new box.\nfunc Size() int { return newBox().size }\n' > "$r/gopkg/box.go"
+  commit "$r" "feat: add box" "$SOB"
+  expect "new field that nothing reads fails" 1 "field box.color: nothing outside tests reads it" --repo "$r"
+
+  r=$TMP/unread-func; new_go_repo "$r"
+  printf 'package gopkg\n\n// Foo returns one.\nfunc Foo() int { return 1 }\n\nfunc onlyForTests() int { return 1 }\n' > "$r/gopkg/foo.go"
+  printf '\nfunc TestFooHelper(t *testing.T) {\n\tif onlyForTests() != Foo() {\n\t\tt.Fatal("want equal")\n\t}\n}\n' >> "$r/gopkg/foo_test.go"
+  commit "$r" "feat: add a helper" "$SOB"
+  expect "new function that only a test calls fails" 1 "func onlyForTests: only tests call it" --repo "$r"
+
+  r=$TMP/unread-ok; new_go_repo "$r"
+  printf 'package gopkg\n\n// Foo returns one.\nfunc Foo() int { return one() }\n\nfunc one() int { return 1 }\n' > "$r/gopkg/foo.go"
+  commit "$r" "refactor: use a helper" "$SOB"
+  expect "new function with a caller passes" 0 "unread        ok" --repo "$r"
+
+  # Reads that are not a plain selector on a local value still count.
+  r=$TMP/unread-reads; new_go_repo "$r"
+  cat > "$r/gopkg/reads.go" <<'EOF'
+package gopkg
+
+import "sync"
+
+type pair[T any] struct{ left T }
+
+// Left returns the left value.
+func Left[T any](p pair[T]) T { return p.left }
+
+type entry struct{ size int }
+
+var cache sync.Map
+
+// Put stores a size.
+func Put(k string, n int) { cache.Store(k, &entry{size: n}) }
+
+// Size reads a size through a value of an imported type.
+func Size(k string) int {
+	v, _ := cache.Load(k)
+	return v.(*entry).size
+}
+
+type key struct {
+	name string
+	id   int
+}
+
+// Seen reports whether the key is in the set.
+func Seen(set map[key]bool, n string, i int) bool { return set[key{name: n, id: i}] }
+
+type inner struct{ depth int }
+
+type outer struct{ in inner }
+
+// Same compares two values with a struct inside.
+func Same(d int) bool { return outer{in: inner{depth: d}} == outer{} }
+EOF
+  commit "$r" "feat: add reads" "$SOB"
+  expect "generic, imported-value, map-key, and nested reads pass" 0 "unread        ok" --repo "$r"
+else
+  printf 'skip unread gate tests: go is not installed\n'
+fi
 
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"

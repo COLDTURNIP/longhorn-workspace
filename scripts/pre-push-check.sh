@@ -3,35 +3,53 @@
 # pre-push-check.sh - run the workspace gates on a repository change before a push.
 #
 # Usage: scripts/pre-push-check.sh --repo <checkout> [--base <git-rev>]
+#          (--review <file> | --no-review <reason>)
 #
 # Checks HEAD of <checkout> (under jj, HEAD is @-) against the merge base of
 # HEAD and the upstream default branch, or against <git-rev>:
 #   working copy  no tracked change outside HEAD (it would not be pushed)
 #   commits       no merge commit, a Signed-off-by trailer, an ASCII message,
 #                 no GitHub issue or pull request cross-reference in the message
+#   review        <file> holds the record of the review of this tree, a line
+#                 "Review <repository> tree <first 8 digits of the tree id of
+#                 HEAD>: <result>". --no-review <reason> skips the gate and
+#                 shows the reason, for a push that changes only go.mod,
+#                 go.sum, vendor/, or commit messages.
 #   ascii         the added lines of the changed files (vendor/ excluded)
+#   upstream text no existing line rewritten only to replace its non-ASCII
+#                 characters; notes on spacing-only and blank-line changes
 #   tests         check-test-diff --upstream: changed or removed upstream tests
+#   test files    an added Go test file is named after a source file
+#   test names    notes: added Go test functions not named after a symbol
+#   unread        no new unexported field that nothing reads outside tests,
+#                 no new unexported function that only tests call
 #   go imports    go-import-check, when Go files or go.mod changed
 #   yaml          new duplicate keys in the changed YAML files
-# Every gate runs; the summary lists each result.
+# Every gate runs; the summary lists each result. A note does not fail a gate.
 # Exit status: 0 all gates pass, 1 a gate failed, 2 usage or environment error.
 
 set -euo pipefail
 
-usage() { sed -n '5,17p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,29p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
-repo="" base_arg=""
+repo="" base_arg="" review_file="" no_review=""
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) [ $# -ge 2 ] && [ -n "$2" ] || usage; repo=$2; shift 2 ;;
     --repo=*) repo=${1#--repo=}; shift ;;
     --base) [ $# -ge 2 ] && [ -n "$2" ] || usage; base_arg=$2; shift 2 ;;
     --base=*) base_arg=${1#--base=}; shift ;;
+    --review) [ $# -ge 2 ] && [ -n "$2" ] || usage; review_file=$2; shift 2 ;;
+    --review=*) review_file=${1#--review=}; shift ;;
+    --no-review) [ $# -ge 2 ] && [ -n "$2" ] || usage; no_review=$2; shift 2 ;;
+    --no-review=*) no_review=${1#--no-review=}; shift ;;
     -h|--help) usage ;;
     *) printf 'Unknown argument: %s\n' "$1" >&2; usage ;;
   esac
 done
 [ -n "$repo" ] || usage
+[ -z "$review_file" ] || [ -z "$no_review" ] || {
+  printf -- '--review and --no-review exclude each other\n' >&2; usage; }
 
 ws=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || {
@@ -53,9 +71,10 @@ fi
 base=$(g merge-base HEAD "$base_ref" 2>/dev/null) || {
   printf 'no merge base of HEAD and %s in %s\n' "$base_ref" "$top" >&2; exit 2; }
 head=$(g rev-parse HEAD)
+tree=$(g rev-parse "HEAD^{tree}")
 
-printf 'repository: %s\nHEAD:       %s %s\nbase:       %s (merge base with %s)\n' \
-  "$top" "${head:0:12}" "$(g log -1 --format=%s HEAD)" "${base:0:12}" "${base_ref#refs/remotes/}"
+printf 'repository: %s\nHEAD:       %s %s\ntree:       %s\nbase:       %s (merge base with %s)\n' \
+  "$top" "${head:0:12}" "$(g log -1 --format=%s HEAD)" "${tree:0:12}" "${base:0:12}" "${base_ref#refs/remotes/}"
 count=$(g rev-list --count "$base..HEAD")
 printf 'commits:    %s\n\n' "$count"
 
@@ -66,6 +85,19 @@ record() { # <gate> <status> <detail>
   [ "$2" != FAIL ] || failed=1
 }
 section() { printf '== %s\n' "$1"; }
+diff_gate() { # <gate in the summary> <gate of diff_gates.py> <ok detail> <FAIL detail>
+  local rc
+  set +e
+  python3 -I "$ws/scripts/lib/diff_gates.py" "$2" --repo "$top" --base "$base"
+  rc=$?
+  set -e
+  case $rc in
+    0) record "$1" ok "$3" ;;
+    1) record "$1" FAIL "$4" ;;
+    3) record "$1" skip "did not run; see its section" ;;
+    *) record "$1" FAIL "diff_gates.py exit $rc" ;;
+  esac
+}
 
 # Working copy: a tracked change outside HEAD is not part of the push.
 section "working copy"
@@ -111,6 +143,25 @@ else
   fi
 fi
 
+# Review: the record of the review of this tree, or the reason there is none.
+section "review"
+if [ -n "$no_review" ]; then
+  printf 'no review: %s\n' "$no_review"
+  record review skip "no review: $no_review"
+elif [ -z "$review_file" ]; then
+  printf 'Review the feature commits (repo/AGENTS.md, "Review and pull request text"),\nwrite this line into the ticket Comments, and pass --review <ticket file>:\n  Review %s tree %s: <result>\n' \
+    "$(basename "$top")" "${tree:0:8}"
+  record review FAIL "no --review <file> and no --no-review <reason>"
+elif [ ! -f "$review_file" ]; then
+  record review FAIL "no such file: $review_file"
+elif line=$(grep -E -m 1 "Review .*${tree:0:8}[0-9a-f]*: *[^ <]" "$review_file"); then
+  printf '%s\n' "$line"
+  record review ok "record for tree ${tree:0:8} in $review_file"
+else
+  printf 'no line "Review ... %s: <result>" with a result in %s; a changed tree needs a new review\n' "${tree:0:8}" "$review_file"
+  record review FAIL "no Review line for tree ${tree:0:8} in $review_file"
+fi
+
 # ASCII: only the lines the change adds.
 section "ascii"
 if bash "$ws/agent-skills/ascii-scanner/ascii-added-lines.sh" --base "$base" --repo "$top"; then
@@ -118,6 +169,11 @@ if bash "$ws/agent-skills/ascii-scanner/ascii-added-lines.sh" --base "$base" --r
 else
   record ascii FAIL "non-ASCII or invisible characters in added lines"
 fi
+
+# Upstream text: an existing line keeps its bytes when the change does not need it.
+section "upstream text"
+diff_gate "upstream text" upstream-text "no existing line lost only its non-ASCII characters; read any note" \
+  "existing lines changed only in characters; restore them"
 
 # Tests: an existing upstream test case needs the user's explicit approval.
 section "tests"
@@ -130,6 +186,20 @@ case $rc in
   1) record tests FAIL "upstream test files changed; each needs the user's explicit approval" ;;
   *) record tests FAIL "check-test-diff exit $rc" ;;
 esac
+
+# Test files: tests live in the test file of the source file they test.
+section "test files"
+diff_gate "test files" test-files "each added Go test file matches a source file" \
+  "an added Go test file matches no source file; move its tests, or the user approves it"
+
+# Test names: notes for the reviewer; they do not fail the gate.
+section "test names"
+diff_gate "test names" test-names "notes only; read the section" "unexpected finding"
+
+# Unread: a new field or function has a user outside the tests.
+section "unread"
+diff_gate unread unread "no new write-only field and no new test-only function" \
+  "a new field or function has no user outside tests; remove it, or the user approves it"
 
 # Go imports: only when Go source or go.mod changed.
 section "go imports"
