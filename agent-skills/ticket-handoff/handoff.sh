@@ -22,7 +22,11 @@
 #   --cluster              the ticket uses the shared test cluster
 #   --outlive-parent       keep the agent running when this session ends
 #                          (default: it ends with this session)
-#   --note <text>          one more instruction; repeatable
+#   --note <text>          one more instruction; repeatable. No note changes
+#                          the review step
+#   --no-review <reason>   the ticket changes only go.mod, go.sum, vendor/,
+#                          or commit messages (a pin, a message-only
+#                          rewrite), so its agent runs no review
 #   --skill <name>         skill to start with (default: implement)
 #   --dry-run              print the prompt and the command, start nothing
 #
@@ -30,10 +34,10 @@
 # address. Requires hc and HC_TERMINAL_ID (a terminal run by herdr-core).
 set -euo pipefail
 
-usage() { sed -n '6,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '6,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { printf '%s\n' "$*" >&2; exit 2; }
 
-agent= notify= push=0 cluster=0 skill=implement dry=0 verify=0 rewrite=0 shared=0 outlive=0
+agent= notify= push=0 cluster=0 skill=implement dry=0 verify=0 rewrite=0 shared=0 outlive=0 no_review=
 bases=() notes=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -47,6 +51,7 @@ while [ $# -gt 0 ]; do
     --cluster) cluster=1; shift ;;
     --outlive-parent) outlive=1; shift ;;
     --note) [ $# -ge 2 ] || usage; notes+=("$2"); shift 2 ;;
+    --no-review) [ $# -ge 2 ] && [ -n "$2" ] || usage; no_review=$2; shift 2 ;;
     --skill) [ $# -ge 2 ] || usage; skill=$2; shift 2 ;;
     --dry-run) dry=1; shift ;;
     -h|--help) usage ;;
@@ -58,6 +63,15 @@ done
 ticket=$1
 [ "$verify" -eq 0 ] || [ "$rewrite" -eq 0 ] || die "--verify-only and --rewrite exclude each other"
 [ "$verify" -eq 0 ] || [ "$push" -eq 0 ] || die "--verify-only and --push exclude each other"
+# The prompt holds one statement about the review, and it says that no note
+# changes it. A note that tells the agent to skip the code review still gives
+# the agent two rules, so the script refuses the plain forms of such a note:
+# a negation right before "code review".
+skip_review='(^|[^a-z])(skip|do not run|don.t run|not run|no|without)[^a-z]+(the |a |any |skill://)?code[ -]review'
+for n in "${notes[@]}"; do
+  [[ ! ${n,,} =~ $skip_review ]] ||
+    die "a --note cannot switch the code review off; pass --no-review \"<reason>\": $n"
+done
 
 [ -f "$ticket" ] || die "no such ticket file: $ticket"
 case $ticket in ticket/*/issues/*.md) ;; *) die "expected ticket/<folder>/issues/NN-<slug>.md: $ticket" ;; esac
@@ -114,7 +128,12 @@ else
   prompt+=" Do not push."
 fi
 for n in "${notes[@]}"; do prompt+=" $n"; done
-prompt+=" Review: for a code change, before you push or report, run skill://code-review on your diff (its Standards axis also applies docs/agents/review-standards.md), fix the findings in scope, and list the others with a reason in the ticket Comments. You may also start a reviewer design-document review; start no other agents."
+[ ${#notes[@]} -eq 0 ] || prompt+=" No note above changes the review step that follows."
+if [ -n "$no_review" ]; then
+  prompt+=" Review: this ticket changes only go.mod, go.sum, vendor/, or commit messages ($no_review), so run no review and start no agents. Pass --no-review \"$no_review\" to scripts/pre-push-check.sh. If the ticket needs a change of another file, stop and report: that change needs a review."
+else
+  prompt+=" Review: for a code change, before each push and before you report, run skill://code-review as repo/AGENTS.md describes ('Review and pull request text'): on all feature commits of each bookmark that the ticket changes, not only on your own diff. Fix the findings in scope and list the others with a reason. Write one line per repository into the ticket Comments, 'Review <repository> tree <first 8 digits of git rev-parse HEAD^{tree}>: <result>', and pass --review $ticket to scripts/pre-push-check.sh. You may start the agents that the review needs and a reviewer design-document review; start no other agents."
+fi
 prompt+=" Every live check you could not run goes into a 'Not verified' list in the ticket Comments."
 if [ "$verify" -eq 1 ]; then commits="commits none"; else commits="commits <short ids>"; fi
 prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), report to the scoping session by running exactly: hc send $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message with hc send $notify, saying what it is. Do not wait for a reply."

@@ -35,7 +35,8 @@ session would otherwise ask you.
 bash agent-skills/ticket-handoff/handoff.sh --base repo/<name>=<commit> \
   [--base worktree/<key>/<repo>=<commit>] [--push | --verify-only | --rewrite] \
   [--shared-status] [--cluster] [--outlive-parent] \
-  [--note "<one more instruction>"] ticket/<folder>/issues/NN-<slug>.md
+  [--note "<one more instruction>"] [--no-review "<reason>"] \
+  ticket/<folder>/issues/NN-<slug>.md
 ```
 
 `--dry-run` prints the prompt first. The new agent is the hc terminal named
@@ -51,15 +52,21 @@ bash agent-skills/ticket-handoff/handoff.sh --base repo/<name>=<commit> \
 | `--shared-status` | Another ticket runs at the same time. Both agents edit only their own `STATUS.md` entries. Give it to both. |
 | `--cluster` | The ticket uses the test cluster; adds "restore it when done". |
 | `--outlive-parent` | The agent keeps running when this session ends. Without it, the agent ends with this session. |
+| `--no-review "<reason>"` | The ticket changes only `go.mod`, `go.sum`, `vendor/`, or commit messages: a pin, a message-only rewrite. The reason goes into the prompt and into the `review` gate of `scripts/pre-push-check.sh`. A ticket that changes another file always gets its review. |
 
 Two tickets run at the same time only when they write to different
 checkouts and only one of them uses the test cluster.
 
-Before it pushes or reports, a code ticket runs `skill://code-review` on its
-diff (the Standards axis also applies `docs/agents/review-standards.md`),
-fixes the findings in scope, and lists the others in the ticket Comments.
-It may also start a `reviewer` design-document review; it starts no other
-agents.
+Before each push, and before it reports, a code ticket runs
+`skill://code-review` as `repo/AGENTS.md` describes: on all feature commits
+of each bookmark it changes, with `docs/agents/review-standards.md`. It
+fixes the findings in scope, lists the others, and writes
+`Review <repository> tree <id>: <result>` into the ticket Comments;
+`scripts/pre-push-check.sh --review <ticket file>` fails without that line
+for the tree of the head. The prompt holds this one statement about the
+review and says that no note changes it: an agent with two rules runs no
+review. The script refuses the plain forms of a `--note` that tells the
+agent to skip the code review; `--no-review` is the only switch.
 
 While the new session runs it owns `STATUS.md` (shares it, with
 `--shared-status`); this session writes only to ticket `## Comments` (rule
@@ -79,9 +86,12 @@ work itself, not the summary:
 - the diff of each commit, and that it is on the expected base and pushed if
   allowed; without `--push`, push it yourself once you accept it, and check
   `git ls-remote origin`;
-- the `code-review` result in the ticket Comments: every finding is fixed or
-  listed with a reason; without it, run `skill://code-review` yourself
-  before you accept;
+- the `Review` line in the ticket Comments for each changed repository: it
+  names the tree of the pushed head (`git rev-parse <head>^{tree}`), and
+  every finding is fixed or listed with a reason. Without that line, run
+  the review yourself before you accept: an accepted change has a review
+  record. After `--no-review`, check that the diff changes nothing outside
+  `go.mod`, `go.sum`, and `vendor/`;
 - for a rewrite, that the patch or tree matches the old commit where the
   ticket asked for no code change, and that a `<key>-integration` bookmark
   only moved forward (`bash scripts/verify-pin.sh integration ...`);
