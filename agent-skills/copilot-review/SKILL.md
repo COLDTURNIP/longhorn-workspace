@@ -1,6 +1,6 @@
 ---
 name: copilot-review
-description: Use after each push to one of our pull requests, when a Copilot review arrives, or when a pull request is ready to fold into its final commits. Runs the Copilot review loop until Copilot has no open issue, then folds the history.
+description: Use after each push to one of our pull requests, when a Copilot review or a human review arrives, or when a pull request is ready to fold into its final commits. Runs the Copilot review loop until Copilot has no open issue, handles a human review round over all pull requests of the story, then folds the history.
 ---
 
 # Copilot review loop
@@ -12,9 +12,9 @@ everything that is left in one round of questions.
 
 Scripts (both print usage with no arguments):
 
-- `scripts/pr-review-status.sh <repository>#<number>...`: head, latest
-  Copilot review and the commit it reviewed, open threads with their first
-  comment id and author kind.
+- `scripts/pr-review-status.sh <repository>#<number>...`: head, the empty
+  sections of the body, latest Copilot review and the commit it reviewed,
+  open threads with their first comment id and author kind.
 - `scripts/pr-copilot.sh request|wait|reply <repository>#<number> ...`:
   request a review, wait for the review of the current head, reply to and
   resolve a Copilot thread. It refuses a human reviewer's thread: write a
@@ -94,8 +94,9 @@ ticket when the change is not small); do not amend, so no force-push is
 needed. Record each new decision in the ticket `STATUS.md`, so that the
 next round classifies a repeated claim as A. Propose a change of the pull
 request body when a decision changes its scope or non-goals (the body is
-where Copilot reads the scope). Push, reply to each fixed thread with the
-fix commit, resolve it, and go back to step 1.
+where Copilot reads the scope). Review the new tree as `repo/AGENTS.md`
+describes, push, reply to each fixed thread with the fix commit, resolve
+it, and go back to step 1.
 
 Done when the push is on `origin` and every fixed thread is resolved.
 
@@ -115,10 +116,43 @@ when the reviewer approves.
   `jj new <parent>`, `jj restore --from <head>`, then the message by
   `skill://commit-message` describing the whole change. Check
   `git rev-parse <old head>^{tree} <new head>^{tree}` (equal), run
-  `bash scripts/pre-push-check.sh`, and push with `--force-with-lease`.
+  `bash scripts/pre-push-check.sh` (the `Review` line of the equal tree
+  still holds), and push with `--force-with-lease`.
 - A fold into one feature commit with an equal tree is approved in
   `AGENTS.md`; a split into more commits needs the user's yes. Do not
   request Copilot again after a fold with an equal tree.
 
 Done when the pull request head is the folded commit, the trees are equal,
 and the report names the old and new heads.
+
+## Human review round
+
+A human reviewer gives a standard, not only a fix. Read each comment as one
+instance of a class, and close that class in every pull request of the story
+in the same round: the reviewer then finds it one time, not one time per
+pull request.
+
+1. Read all of the round first: `bash scripts/pr-review-status.sh` on every
+   pull request in the `Tracked:` line of the ticket `STATUS.md`. A reviewer
+   often comments on several pull requests in one pass.
+2. For each human thread, find the facts as in section 2. Then name its class:
+   the section of `docs/agents/review-standards.md` that it applies, or one
+   new sentence when no section fits. `Reviewer intent` in that file says how
+   to read a pointer to existing code.
+3. Sweep. For each class of the round, run a `reviewer` on the feature
+   commits of every open pull request of the story, with that class as its
+   question. A finding of the same class in another pull request is fixed in
+   this round.
+4. Ask the user in one round, as in section 3: each thread and each sweep
+   finding, with your recommended fix.
+5. Fix with child commits, as in section 4. Without an amend, the reviewer sees
+   what changed since the last review, and the issue gets no repeated
+   timeline entries. Review the new tree, then push each pull request one
+   time for the round. Write one reply per thread, with the fix commit, as a
+   draft under `ticket/<folder>/drafts/`; the user posts it.
+6. A new class becomes a rule: add it to `docs/agents/review-standards.md`
+   as one sentence that a reviewer can check, and commit the workspace.
+
+Done when every human thread of the round has a draft reply, each class was
+swept over every open pull request of the story, and each changed pull
+request got one push.

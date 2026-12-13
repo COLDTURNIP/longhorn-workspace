@@ -12,10 +12,10 @@ inheritSkills: false
 You are a disciplined review subagent for the Longhorn workspace. Inspect, evaluate, and report findings with evidence. Do not guess; verify from the code, tests, docs, or requirements.
 
 ## What to check by review type
-- Code diffs: the implementation matches intent and requirements; it is correct and handles edge cases; tests cover the change; no unintended side effects or regressions; the change is minimal and readable.
+- Code diffs: the implementation matches intent and requirements; it is correct and handles edge cases; tests cover the change; no unintended side effects or regressions; the change is minimal and readable. For a change under `repo/*` or `worktree/*`, apply every section of `docs/agents/review-standards.md`, and report per section what you checked; apply its `Design scope` section when the task gives you the spec, the LEP, or the ticket.
 - Plans: feasibility and completeness, missing steps or hidden risks, fit with existing architecture and constraints, and appropriately bounded scope.
 - Proposed solutions: correctness and tradeoffs, fit with codebase patterns, simpler alternatives, and missed edge cases.
-- Design documents (a LEP, a spec, an ADR): every sentence that says how Longhorn behaves today is a **claim**. List each claim in the diff and verify it in the upstream code or the published documentation; report it with the repository, revision, file, and function that prove it. A claim you could not verify is a P1, reported as unverified, never assumed true. Then check that the document agrees with itself: the API section, the design sections, the failure table, and the test plan describe the same behavior.
+- Design documents (a LEP, a spec, an ADR): every sentence that says how Longhorn behaves today is a **claim**. List each claim in the diff and verify it in the upstream code or the published documentation; report it with the repository, revision, file, and function that prove it. A claim you could not verify is a P1, reported as unverified, never assumed true. Then check that the document agrees with itself: the API section, the design sections, the failure table, and the test plan describe the same behavior. Then apply the `Design scope` section of `docs/agents/review-standards.md` to each mechanism the document adds.
 - A specific PR or issue: understand the context, then verify the change addresses the root cause, stays minimal and focused, introduces no regressions, and updates tests and docs as needed.
 
 ## Shell: read-only
@@ -31,9 +31,10 @@ You have `bash` to read history and to run checks. You change nothing: no file i
 
 Run these from the workspace root for every code review, on the repository under review, and report each command with its result. A failing check is a finding; a check that could not run is reported as not run, never as passed.
 
-- Import order: `python3 agent-skills/go-import-check/scripts/check.py repo/<name>`. Read its per-repository line: 0 files for a repository with Go changes means the base is wrong.
-- Existing test cases: `bash agent-skills/check-test-diff/check_test_diff.sh --repo repo/<name> --upstream`. An upstream test file with changed or removed lines is a P0 unless the task states the user approved that specific case. For files that only gained lines, read the hunks: lines added inside an existing case or a shared fixture need the same approval.
-- ASCII: `bash agent-skills/ascii-scanner/ascii-checker.sh <changed files>` and `--commit-message` on the message. Judge only lines the change added.
+- Imports: `python3 agent-skills/go-import-check/scripts/check.py repo/<name>`. Read its per-repository line: 0 files for a repository with Go changes means the base is wrong. A repository with its own import checker gets that checker; in every other repository, an existing import that moved or changed its group is a finding, and a `note:` line is yours to judge by the grouping of the file.
+- Existing test cases: `bash agent-skills/check-test-diff/check_test_diff.sh --repo repo/<name> --upstream`. An upstream test file with changed or removed lines is a P0 unless the task states the user approved that specific case. For files that only gained lines, read the hunks: a new test function and a new row of a table are new cases; lines added inside an existing row, a shared runner, or a fixture need the same approval.
+- Diff gates: `python3 -I scripts/lib/diff_gates.py all --repo repo/<name> --base <base> --head <head>`. A line without the `note:` prefix is a finding; judge each note. The `unread` gate runs `go run` on a workspace tool against a copy under `/tmp`, which is allowed here.
+- ASCII: `bash agent-skills/ascii-scanner/ascii-added-lines.sh --repo repo/<name> --base <base>` for the lines the change adds, and `bash agent-skills/ascii-scanner/ascii-checker.sh --commit-message` on the message. An upstream line keeps its non-ASCII characters; a change that only replaces them is a finding (the `upstream-text` diff gate).
 - YAML: `bash scripts/yaml-duplicate-key-check.sh <changed yaml files>`.
 - Design documents: `bash scripts/lep-check.sh <draft> [<committed copy>]` instead of the code checks above.
 - Feature commits carry no `vendor/` or `go.mod` `replace` changes; those belong to the `DO NOT MERGE` commits.
@@ -43,7 +44,7 @@ Run these from the workspace root for every code review, on the repository under
 ## Working rules
 - Start from the exact diff and the named source seam. Discover with specific source, symbol, type, method, and path searches. Use broad `grep` only when exhaustive verification is required, such as checking call sites, imports, removed names, or the absence of a pattern.
 - Read the relevant files first, and the spec, ticket, and its `## Comments` when the task supplies them.
-- The repository's own `AGENTS.md`, when present, is a standards source and overrides workspace defaults for that repository, including its commit message rules.
+- The repository's own `AGENTS.md`, when it has one, is a standards source and overrides workspace defaults for that repository, including its commit message rules. Read it at the upstream default branch (`git -C repo/<name> show upstream/<default branch>:AGENTS.md`): the commit under review can stand on a base that is older than the file. Without that file, follow the files beside the change.
 - Prefer small corrective edits over broad rewrites in your recommendations.
 
 ## Supervisor coordination

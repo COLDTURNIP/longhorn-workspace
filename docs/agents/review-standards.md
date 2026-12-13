@@ -1,8 +1,16 @@
 # Review standards
 
 The Standards axis of `skill://code-review` applies these rules to every
-change under `repo/*` and `worktree/*`, in addition to the repository's own
-documents. They are judgement calls, not lint rules.
+change under `repo/*` and `worktree/*`, together with the repository's own
+`AGENTS.md` when it has one. Read that file at the upstream default branch
+(`git -C repo/<name> show upstream/<default branch>:AGENTS.md`): a bookmark
+can stand on a base that is older than the file. The rules here are
+judgement calls; `scripts/pre-push-check.sh` holds the mechanical checks.
+
+Apply each section to every hunk of the feature commits (`<base>..<head>`,
+without the `build(deps): DO NOT MERGE` commits and `vendor/`). Report one
+finding per line, with no word limit. For each section, say what you
+checked, so that an empty result is a statement and not a skip.
 
 ## Reuse before writing
 
@@ -24,8 +32,100 @@ it; a moved or adapted copy is not reuse. A real difference in behavior is
 stated in the finding, so the user decides whether the shared code changes
 or the difference stays.
 
+The same holds inside one repository: a new type that copies the fields of
+an existing type, and a new function that an existing function of the
+package or of an imported library already is, are findings.
+
 ## Reviewer intent
 
 When a reviewer points at existing code, read the request as "use that
 code", not only "move this code". Check the fix against this before the
 reply: the diff must remove the duplicate, not relocate it.
+
+## Smallest diff
+
+The diff holds only what the ticket needs. Compare each changed upstream
+line with its base version (`git -C repo/<name> show <base>:<path>`). A line
+that differs only in characters (a dash, an arrow, a multiplication sign),
+spacing, blank lines, alignment, lock or error-handling style, or the
+wording of a comment is a finding, and the fix restores the upstream bytes.
+A struct or a literal that gets a new field keeps its blank lines and its
+field groups. In a repository without its own import checker
+(`skill://go-import-check`), existing import lines stay where they are, and
+a new import joins the group where the file keeps imports of that kind.
+
+## Earned surface
+
+Each new exported function, constructor variant, parameter, struct field,
+option type, check, and test hook has a user. Find the user with `git grep`
+in the repository and in the sibling repositories that vendor it.
+
+- Nothing reads it, or only a test reads it: finding, remove it.
+- `FooWithX` next to `Foo`: when no other repository calls `Foo`, the
+  finding is "add the parameter to `Foo`". When another repository calls
+  `Foo`, `Foo` stays as a wrapper and gets a `Deprecated:` paragraph.
+- A function with one caller that only passes its arguments on: finding,
+  fold it into the caller.
+- A check for a state that another check already prevents: finding; name
+  that check.
+- A value that one path computes two times: finding, compute it one time
+  and pass it down.
+- An existing exported function keeps its results and its errors. A change
+  of either is a finding unless the ticket asks for it; new behavior goes
+  into a new function.
+
+## Tests
+
+For each new test, write the claim that it proves: "when <production
+function> does <wrong thing>, this test fails". A test with no such claim
+is a finding. Then check:
+
+- File: a test of `foo.go` is in `foo_test.go`, as a new function or as new
+  rows of an existing table. A test file with the name of a feature is a
+  finding.
+- Style: the framework and the helpers of the surrounding test file
+  (`testing` or the `check.v1` suite).
+- Name: `Test<FunctionUnderTest>`. A suffix names one aspect of that
+  function.
+- Table: the cases of one function are rows of one table with `name`, the
+  inputs, and `want...` / `wantErr` fields. Each row states its input and
+  its expected result. Loops that generate the cases are a finding.
+- Seam: the test calls the production function that passes the value on. A
+  test that replaces that function with test code, or that calls a
+  constructor when a server method or a command wires the value, is a
+  finding.
+- One owner: a case that checks the behavior of another package (its
+  parser, its validator) belongs to that package. A case that another test
+  already proves is a finding.
+- A test of a constant, of a version number, or of a field that only tests
+  read is a finding.
+
+## Words
+
+- Doc comment: one or two plain sentences on what the function does for its
+  caller; "Foo is Bar with X" when it extends Bar. A comment that tells the
+  history of the change ("keeps", "preserves", "unchanged", "existing
+  callers") or defends the design is a finding.
+- A comment that says who uses a thing names the real users.
+- Error text names what failed and the input. Two different failures have
+  two different texts.
+- A decision that an operator must find in a support bundle (which address,
+  which mode, which fallback) is logged one time, where the code makes it.
+- A new name is clearly different from the nearest existing name, and says
+  what the thing is to its caller.
+- A sentence in the commit message or in the pull request body that says
+  what the code does is a claim. Check each claim against the diff; a false
+  claim is a finding.
+
+## Design scope
+
+The Spec axis and a design-document review apply this section.
+
+- Each new mechanism in the diff (an API or CRD field, a flag, a setting, a
+  validation, a state, a compatibility path) points to the sentence of the
+  LEP, the spec, or the ticket that asks for it. A mechanism without that
+  sentence is a finding "beyond the design", also when it works.
+- For each mechanism in a design document, name the simplest alternative
+  and the existing Longhorn behavior of the same kind (for example, how
+  another setting of the same category takes effect). A mechanism with no
+  stated reason to differ from them is a finding.
