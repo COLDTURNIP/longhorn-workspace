@@ -5,7 +5,7 @@ description: >
   to list every upstream test file with changed or removed lines; also guards against deleted
   or heavily cut *_test.go files in the current diff.
 metadata:
-  version: "0.4"
+  version: "0.5"
   impact: High
   tags: ["tests", "diff", "guard", "qa"]
 ---
@@ -32,13 +32,20 @@ It compares the working tree, committed and uncommitted work alike, with the mer
 its commit, and the merge base. A fetch moves the ref, so check that commit against the base
 the ticket expects.
 
-- **Exit code 1**: an upstream test file has changed or removed lines, or was deleted. Each
-  listed file needs the user's explicit approval for the test cases it touches. Stop and ask;
-  do not treat an earlier approval for another case as covering it.
-- **Exit code 0**: no upstream test file lost or changed lines. Files that only gained lines are
-  listed for information. A new test function and a new row of a table are new cases, and they
-  belong in these files. Lines added inside an existing row, a shared runner, or a fixture
-  change existing cases and still need approval. Read those hunks.
+A Go test file is compared declaration by declaration (`scripts/lib/test_case_diff.go`, needs
+Go): a new declaration, a new or moved import, and a new row of a table literal are additions;
+a line changed, removed, or added inside an existing declaration (a row, a runner, a helper, a
+fixture), a removed declaration, and a removed or renamed import are changes, and the output
+names each changed declaration. Comments are not compared. Other test files, and a Go file
+whose declaration check did not run (the output says so), are judged by line counts.
+
+- **Exit code 1**: an upstream test file has a change, or was deleted. Each listed file needs
+  the user's explicit approval for the test cases it touches. Stop and ask; do not treat an
+  earlier approval for another case as covering it.
+- **Exit code 0**: no upstream test case changed. Files with only additions are listed for
+  information. A new test function and a new row of a table are new cases, and they belong in
+  these files. For a file judged by line counts, read the added hunks: lines added inside an
+  existing row, a shared runner, or a fixture still need approval.
 - **Exit code 2**: no upstream ref or merge base was found; pass `--base <ref>`.
 
 ## Diff check: was a test file deleted or cut?

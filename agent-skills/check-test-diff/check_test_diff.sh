@@ -40,8 +40,11 @@ Usage: $0 [--repo <path> | -C <path>] [--upstream [--base <ref>]]
 With --upstream: lists every test file that exists on the upstream default
 branch (or on --base <ref>) and has lines changed or removed since then,
 committed or not. Exits with status 1 if there is any: such a change touches
-an existing test case and needs the user's explicit approval. Test files that
-only gained lines are listed for information and do not fail the check.
+an existing test case and needs the user's explicit approval. A Go test file
+is compared declaration by declaration (scripts/lib/test_case_diff.go): moved
+imports, new declarations, and new rows of a table literal are additions; a
+line changed, removed, or added inside an existing declaration is a change.
+Files with only additions are listed for information and do not fail.
 
 Without --upstream:
 Runs git diff against HEAD in the current repository (or the one given by --repo / -C).
@@ -131,25 +134,69 @@ if [ "$upstream" = true ]; then
   # can be checked against the upstream head the ticket expects.
   echo "Comparing with ${base_ref#refs/remotes/} at $("${git_cmd[@]}" rev-parse --short "$base_ref"), merge base $("${git_cmd[@]}" rev-parse --short "$base")"
 
+  # A Go test file is also compared declaration by declaration
+  # (scripts/lib/test_case_diff.go): moved imports and new table rows are
+  # additions; a line changed or added inside an existing declaration is a
+  # modification. Without Go, the line counts decide.
+  ast_tool="$WORKSPACE_ROOT/scripts/lib/test_case_diff.go"
+  go_bin=$(command -v go || true)
+  repo_abs=$(CDPATH= cd -- "${repo:-.}" && pwd -P)
+  ast_out=""
+  ast_dir=$(mktemp -d)
+  trap 'rm -rf "$ast_dir"' EXIT
+  ast_built=""
+  ast_check() { # <path>: sets ast_out; status 0 no modification, 1 modified, 3 not run
+    local path=$1 rc
+    ast_out=""
+    case "$path" in *.go) ;; *) return 3 ;; esac
+    [ -n "$go_bin" ] && [ -f "$ast_tool" ] && [ -f "$repo_abs/$path" ] || return 3
+    if [ -z "$ast_built" ]; then
+      if (cd "$ast_dir" && GOFLAGS= GOWORK=off "$go_bin" build -o "$ast_dir/test_case_diff" "$ast_tool") >/dev/null 2>&1; then
+        ast_built=yes
+      else
+        ast_built=no
+      fi
+    fi
+    [ "$ast_built" = yes ] || return 3
+    "${git_cmd[@]}" show "$base:$path" > "$ast_dir/base.go" 2>/dev/null || return 3
+    set +e
+    ast_out=$("$ast_dir/test_case_diff" "$ast_dir/base.go" "$repo_abs/$path" 2>&1)
+    rc=$?
+    set -e
+    ast_out=${ast_out//"$repo_abs/$path: "/}
+    case $rc in 0|1) return "$rc" ;; *) return 3 ;; esac
+  }
+
   declare -a touched=() grown=()
   while IFS=$'\t' read -r added deleted path; do
     [ -n "$path" ] || continue
-    if [ "$deleted" = "-" ] || [ "$deleted" -gt 0 ]; then
-      if [ -e "${repo:-.}/$path" ]; then
-        touched+=("$path (-$deleted +$added)")
+    if [ ! -e "$repo_abs/$path" ]; then
+      touched+=("$path (deleted)")
+      continue
+    fi
+    rc=0
+    ast_check "$path" || rc=$?
+    note=""
+    case "$path" in *.go) [ "$rc" -eq 3 ] && note="; declaration check did not run, line counts only" ;; esac
+    if [ "$rc" -eq 1 ]; then
+      touched+=("$path (-$deleted +$added); existing declarations changed:")
+      while IFS= read -r line; do touched+=("    $line"); done <<<"$ast_out"
+    elif [ "$deleted" = "-" ] || [ "$deleted" -gt 0 ]; then
+      if [ "$rc" -eq 0 ]; then
+        grown+=("$path (-$deleted +$added; the removed lines are moved imports or unchanged existing declarations)")
       else
-        touched+=("$path (deleted)")
+        touched+=("$path (-$deleted +$added$note)")
       fi
     else
-      grown+=("$path (+$added)")
+      grown+=("$path (+$added$note)")
     fi
   done < <("${git_cmd[@]}" diff --numstat --no-renames --diff-filter=MD "$base" -- \
     ':(glob)**/*_test.go' ':(glob)**/test_*.py' ':(glob)**/*_test.py' \
     ':(exclude)vendor' 2>/dev/null || true)
 
   if [ "${#grown[@]}" -gt 0 ]; then
-    echo "Upstream test files that only gained lines since ${base_ref#refs/remotes/} (new test functions and new"
-    echo "table rows are fine; lines added inside an existing row, a shared runner, or a fixture still need approval):"
+    echo "Upstream test files with only additions since ${base_ref#refs/remotes/} (new test functions, new table"
+    echo "rows, moved imports; a Go file is compared declaration by declaration, other files by line counts):"
     for entry in "${grown[@]}"; do
       echo "  - $entry"
     done
@@ -157,7 +204,10 @@ if [ "$upstream" = true ]; then
   if [ "${#touched[@]}" -gt 0 ]; then
     echo "Error: upstream test files with changed or removed lines since ${base_ref#refs/remotes/}:" >&2
     for entry in "${touched[@]}"; do
-      echo "  - $entry" >&2
+      case "$entry" in
+        "    "*) echo "$entry" >&2 ;;
+        *) echo "  - $entry" >&2 ;;
+      esac
     done
     echo "Each change to an existing test case needs the user's explicit approval for that case." >&2
     exit 1
