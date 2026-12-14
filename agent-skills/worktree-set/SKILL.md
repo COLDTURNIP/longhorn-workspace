@@ -5,9 +5,12 @@ description: Use when starting a ticket or POC that needs its own checkout of re
 
 # Worktree sets
 
-A worktree set is `worktree/<key>/`: one jj workspace (a Git worktree) per
-member repository, all on the branch `<key>`, plus a `worktree.json`
-manifest. `scripts/worktree.sh` is the implementation and
+A worktree set is `worktree/<key>/`: one member per repository, all on the
+branch `<key>`, plus a `worktree.json` manifest that records the `kind` of
+each member. A `linked` member is a Git worktree of `repo/<name>`, and a jj
+workspace when the repository uses jj. `create` selects the kind; `list`,
+`status`, and `repos` show
+it. `scripts/worktree.sh` is the implementation and
 `bash scripts/worktree.sh --help` is the source of truth for its flags.
 `worktree/AGENTS.md` holds the rules for working inside a member.
 [DESIGN.md](DESIGN.md) records the rationale and the full behavior; read it
@@ -71,6 +74,7 @@ member:
 
 | Field | Meaning | Action |
 |---|---|---|
+| `kind` | the member kind from the manifest (`linked`) | none |
 | `uncommitted` | the working-copy commit has changes | commit them |
 | `lag` | commits the branch does not point to yet | `worktree.sh bookmark <key>` |
 | `commits` | commits on the branch beyond its base | none |

@@ -112,15 +112,28 @@ branch, and the pushed branch.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "key": "12345-key-title",
   "issue": 12345,
   "created": "2026-11-04T09:00:00Z",
   "repos": {
-    "go-common-libs": { "vcs": "jj", "base": "trunk()", "base_commit": "<sha>" }
+    "go-common-libs": { "kind": "linked", "vcs": "jj", "base": "trunk()", "base_commit": "<sha>" }
   }
 }
 ```
+
+`kind` is the member kind. A `linked` member is a Git worktree of the
+canonical checkout `repo/<name>`, and a jj workspace when the repository uses
+jj. `create` and `add` select the kind; there is no flag.
+
+A version 1 manifest has no `kind`, and its members are `linked`. The script
+reads version 1 manifests as they are and does not migrate them. Each change
+to a manifest (`add`, `drop`, `prune --apply`) writes version 2 and records
+`kind` for every member.
+
+A member with an unknown `kind` is a `status` error. `drop`, `remove`, and
+`prune` refuse it, also with `--force`. One function selects, from the kind,
+the repository in which the state queries of a member run.
 
 `issue` is null for unbound keys. `vcs` is `git` for repositories without
 `.jj` (plain `git worktree add --relative-paths -b <key>`). `base` is the
@@ -140,7 +153,7 @@ reconciles them.
   fetch `upstream` (and `origin` with `--adopt`), resolve each base to one
   commit, and only then create workspaces and the `<key>` bookmark at `@-`.
   On a mid-way failure the manifest lists exactly the members that exist.
-- `status` fields: `uncommitted` (`"<key>"@` non-empty), `commits`
+- `status` fields: `kind` (from the manifest), `uncommitted` (`"<key>"@` non-empty), `commits`
   (`base..<key>`), `lag` (`<key>.."<key>"@-`), `unpublished`
   (`(base.."<key>"@) ~ empty() ~ ::remote_bookmarks(exact:"<key>", exact:"origin")`),
   `at_base` (bookmark still at `base_commit`), `merged` (`upstream` when an

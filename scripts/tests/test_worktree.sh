@@ -134,6 +134,7 @@ check "jj workspace exists" test "$(rc_of jjq foo workspace root --name 100-alph
 check "branch created in jj repo" test -n "$(git -C "$W/repo/foo" branch --list 100-alpha)"
 check "branch created in git repo" test -n "$(git -C "$W/repo/plain" branch --list 100-alpha)"
 check "base commit recorded" test "$(manifest 100-alpha .repos.foo.base_commit)" = "$(git -C "$W/repo/foo" rev-parse upstream/master)"
+check "manifest version 2 with kind per member" test "$(manifest 100-alpha '[.version, (.repos[].kind)] | map(tostring) | join(",")')" = "2,linked,linked,linked"
 check "create refuses existing set" test "$(rc_of wt create 100-alpha foo)" = 1
 check "add refuses existing member" test "$(rc_of wt add 100-alpha foo)" = 1
 
@@ -169,6 +170,10 @@ wt bookmark 100-alpha >/dev/null 2>&1
 check "bookmark advances" test "$(st 100-alpha foo '[.commits, .lag] | map(tostring) | join(",")')" = "1,0"
 check "list --json" test "$(wt list --json | jq length)" = 2
 check "plain status" test "$(st 100-alpha plain '[.commits, .uncommitted, .unpublished] | map(tostring) | join(",")')" = "0,false,0"
+check "status json kind" test "$(st 100-alpha plain .kind)" = linked
+check "status text kind" grep -q '^100-alpha/foo: kind=linked commits=' <<<"$(wt status 100-alpha 2>/dev/null)"
+check "list text kind" grep -q '[[:space:]]foo\[linked\](trunk())' <<<"$(wt list 2>/dev/null)"
+check "list --json kind" test "$(wt list --json | jq -r '.[] | select(.key == "100-alpha") | .repos.foo.kind')" = linked
 
 # --- remove guards -----------------------------------------------------------
 check "remove refuses unpublished" test "$(rc_of wt remove 100-alpha)" = 1
@@ -322,6 +327,42 @@ check "forced remove 124-mv" test "$(rc_of wt remove 124-mv --force --delete-boo
 check "branch with work kept despite moved base" test -n "$(jjq foo bookmark list 124-mv)"
 jjq foo bookmark forget 124-mv movable >/dev/null
 
+# --- version 1 manifest ------------------------------------------------------
+to_v1() { # key: rewrite the manifest as version 1, without kind
+  local m="$W/worktree/$1/worktree.json"
+  jq '.version = 1 | .repos |= map_values(del(.kind))' "$m" >"$m.tmp" && mv "$m.tmp" "$m"
+}
+check "create 130-v1" test "$(rc_of wt create 130-v1 foo bar)" = 0
+to_v1 130-v1
+check "v1 status reads linked" test "$(st 130-v1 foo '[.kind, .commits, .uncommitted, .bookmark, .error] | map(tostring) | join(",")')" = "linked,0,false,ok,null"
+check "v1 status text reads linked" grep -q '^130-v1/bar: kind=linked ' <<<"$(wt status 130-v1 2>/dev/null)"
+check "v1 list --json reads linked" test "$(wt list --json | jq -r '.[] | select(.key == "130-v1") | [.repos[].kind] | join(",")')" = linked,linked
+check "v1 manifest not rewritten by reads" test "$(manifest 130-v1 '[.version, (.repos.foo | has("kind"))] | map(tostring) | join(",")')" = "1,false"
+check "v1 add plain" test "$(rc_of wt add 130-v1 plain)" = 0
+check "add to v1 writes version 2, members linked" test "$(manifest 130-v1 '[.version, (.repos[].kind)] | map(tostring) | join(",")')" = "2,linked,linked,linked"
+to_v1 130-v1
+check "v1 drop bar" test "$(rc_of wt drop 130-v1 bar --delete-bookmarks)" = 0
+check "v1 drop updates manifest" test "$(manifest 130-v1 '.repos | keys | join(",")')" = foo,plain
+check "drop from v1 writes version 2" test "$(manifest 130-v1 '[.version, .repos.foo.kind] | map(tostring) | join(",")')" = "2,linked"
+check "v1 dropped workspace gone" test "$(rc_of jjq bar workspace root --name 130-v1)" = 1
+to_v1 130-v1
+rm -rf "$W/worktree/130-v1/plain"
+check "v1 prune --apply" test "$(rc_of wt prune --apply)" = 0
+check "v1 prune dropped member" test "$(manifest 130-v1 '.repos | keys | join(",")')" = foo
+git -C "$W/repo/plain" branch -q -D 130-v1
+to_v1 130-v1
+m130="$W/worktree/130-v1/worktree.json"
+jq '.repos.foo.kind = "bogus"' "$m130" >"$m130.tmp" && mv "$m130.tmp" "$m130"
+check "unknown kind is a status error" test "$(st 130-v1 foo '.error != null')" = true
+check "unknown kind refuses forced remove" test "$(rc_of wt remove 130-v1 --force)" = 1
+check "refused unknown kind keeps member" test -d "$W/worktree/130-v1/foo"
+jq '.repos.foo.kind = ""' "$m130" >"$m130.tmp" && mv "$m130.tmp" "$m130"
+check "empty kind is a status error" test "$(st 130-v1 foo '.error != null')" = true
+to_v1 130-v1
+check "v1 remove" test "$(rc_of wt remove 130-v1 --delete-bookmarks)" = 0
+check "v1 set gone" test ! -e "$W/worktree/130-v1"
+check "v1 workspace gone" test "$(rc_of jjq foo workspace root --name 130-v1)" = 1
+
 # --- repos -----------------------------------------------------------------
 check "repos marks unsupported" test "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-manager") | .supported')" = false
 check "repos fix hint" test -n "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-manager") | .fix_commit_on_trunk // empty')"
@@ -334,6 +375,7 @@ git -C "$seed" push -q "$TEMP/up-longhorn-engine.git" master
 jj -R "$W/repo/longhorn-engine" git fetch --remote upstream >/dev/null 2>&1
 check "repos fix hint, commit form" test -n "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-engine") | .fix_commit_on_trunk // empty')"
 check "repos marks supported" test "$(wt repos --json | jq -r '.[] | select(.repo == "foo") | .supported')" = true
+check "repos kind of supported repo" test "$(wt repos --json | jq -r '.[] | select(.repo == "foo") | .kind')" = linked
 
 # --- final state -------------------------------------------------------------
 check "remaining sets" test "$(wt list --json | jq -r 'map(.key) | sort | join(",")')" = "104-o,poc-beta"

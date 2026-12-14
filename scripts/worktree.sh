@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Manage worktree sets: one directory worktree/<key>/ per ticket or POC, holding
-# one jj workspace (a Git worktree) per member repository, all on branch <key>.
+# one member per repository, all on branch <key>. A linked member is a Git
+# worktree of the canonical checkout repo/<name>, and a jj workspace when the
+# repository uses jj.
 
 set -euo pipefail
 
@@ -58,8 +60,10 @@ usage() {
   cat <<USAGE
 Usage: $SCRIPT_NAME <subcommand> [args]
 
-Manage worktree sets under worktree/<key>/. Every member repository gets a jj
-workspace named <key> (a Git worktree) on the branch <key>.
+Manage worktree sets under worktree/<key>/. Every member repository is on the
+branch <key>. The manifest records the kind of each member: a linked member
+is a Git worktree of repo/<repo>, and a jj workspace named <key> when the
+repository uses jj.
 
 Keys:
   <issue>-<slug>      ticket-bound, e.g. 12345-key-title (longhorn/longhorn issue)
@@ -80,9 +84,9 @@ Subcommands:
   remove <key> [--force] [--delete-bookmarks] [--archive] [-n|--dry-run]
         Remove the whole set.
   list [--json]
-        List sets with their members and bases.
+        List sets with their members, kinds, and bases.
   status [<key>] [--remote] [--json]
-        Per member: stale, uncommitted, commits, lag, unpublished, merged.
+        Per member: kind, stale, uncommitted, commits, lag, unpublished, merged.
         --remote also asks GitHub for a merged PR from branch <key>.
   bookmark <key> [<repo>...]
         Run 'jj bookmark advance <key> --to @-' in each jj member.
@@ -92,7 +96,8 @@ Subcommands:
         Report (and with --apply fix) drift between manifests, jj workspaces,
         and Git worktrees.
   repos [--json]
-        List repositories with worktree support status.
+        List repositories with worktree support status and the member kind
+        that create would select.
 
 Create options:
   --base <revset>          base for every member (default: trunk(), or the
@@ -263,9 +268,9 @@ upstream_slug() {
   fi
 }
 
+# git_trunk_ref <dir>: the upstream trunk branch of the Git repository <dir>.
 git_trunk_ref() {
-  local repo
-  repo=$(repo_dir "$1")
+  local repo=$1
   if git -C "$repo" show-ref --verify --quiet refs/remotes/upstream/main; then
     printf 'upstream/main\n'
   elif git -C "$repo" show-ref --verify --quiet refs/remotes/upstream/master; then
@@ -276,6 +281,7 @@ git_trunk_ref() {
 }
 
 # Translate a jj-style base into a Git revision for Git-only repositories.
+# git_base <dir> <base>
 git_base() {
   local repo=$1 base=$2
   case "$base" in
@@ -296,26 +302,35 @@ manifest_write() {
   mv "$tmp" "$path"
 }
 
+MANIFEST_VERSION=2
+# Every manifest write gives the current version. A version 1 member has no
+# kind and is a linked member; reads never rewrite a manifest.
+# shellcheck disable=SC2016 # a jq program; jq binds $version.
+MANIFEST_UPGRADE='.version = $version | .repos |= map_values(.kind //= "linked")'
+
 manifest_init() {
   local key=$1 issue
   issue=$(issue_of_key "$key")
   jq -n --arg key "$key" --argjson issue "$(json_or_null "$issue")" \
-    --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{version: 1, key: $key, issue: $issue, created: $created, repos: {}}' |
+    --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson version "$MANIFEST_VERSION" \
+    '{version: $version, key: $key, issue: $issue, created: $created, repos: {}}' |
     manifest_write "$(manifest_path "$key")"
 }
 
 manifest_set_member() {
-  local key=$1 repo=$2 vcs=$3 base=$4 base_commit=$5 path
+  local key=$1 repo=$2 kind=$3 vcs=$4 base=$5 base_commit=$6 path
   path=$(manifest_path "$key")
-  jq --arg r "$repo" --arg vcs "$vcs" --arg base "$base" --arg bc "$base_commit" \
-    '.repos[$r] = {vcs: $vcs, base: $base, base_commit: $bc}' "$path" | manifest_write "$path"
+  jq --arg r "$repo" --arg kind "$kind" --arg vcs "$vcs" --arg base "$base" --arg bc "$base_commit" \
+    --argjson version "$MANIFEST_VERSION" \
+    '.repos[$r] = {kind: $kind, vcs: $vcs, base: $base, base_commit: $bc} | '"$MANIFEST_UPGRADE" \
+    "$path" | manifest_write "$path"
 }
 
 manifest_del_member() {
   local key=$1 repo=$2 path
   path=$(manifest_path "$key")
-  jq --arg r "$repo" 'del(.repos[$r])' "$path" | manifest_write "$path"
+  jq --arg r "$repo" --argjson version "$MANIFEST_VERSION" \
+    'del(.repos[$r]) | '"$MANIFEST_UPGRADE" "$path" | manifest_write "$path"
 }
 
 manifest_members() {
@@ -324,6 +339,31 @@ manifest_members() {
 
 manifest_get() {
   jq -r --arg r "$2" --arg f "$3" '.repos[$r][$f] // empty' "$(manifest_path "$1")"
+}
+
+# Member kinds. linked: a Git worktree of repo/<name>, a jj workspace when the
+# repository uses jj. Only a version 1 member has no kind field.
+member_kind() {
+  jq -r --arg r "$2" '.repos[$r] | if has("kind") then .kind | tostring else "linked" end' \
+    "$(manifest_path "$1")"
+}
+
+# The kind that create and add give to a new member of a repository.
+select_kind() { printf 'linked\n'; }
+
+# The one place that selects where the state queries of a member run, from
+# its kind; returns 1 for a kind that this script cannot handle. Sets:
+#   Q_KIND     the member kind
+#   Q_REPO     the repository that holds the member's branch
+#   Q_WC       the revset of the member's working-copy commit in Q_REPO (jj)
+#   Q_WS_NAME  the name of the member's jj workspace in Q_REPO (jj)
+member_query_context() {
+  local key=$1 r=$2
+  Q_KIND=$(member_kind "$key" "$r")
+  case "$Q_KIND" in
+    linked) Q_REPO=$(repo_dir "$r"); Q_WC="\"$key\"@"; Q_WS_NAME=$key ;;
+    *) return 1 ;;
+  esac
 }
 
 lock_set() {
@@ -484,12 +524,13 @@ cmd_create_or_add() {
   fi
 
   # Fetch, then branch and base checks.
-  declare -A start_of=() commit_of=() vcs_of=() track_of=()
+  declare -A start_of=() commit_of=() vcs_of=() track_of=() kind_of=()
   local base commit local_exists remote_exists gb
   for r in "${repos[@]}"; do
     repo=$(repo_dir "$r")
     vcs=$(repo_vcs "$r")
     vcs_of[$r]=$vcs
+    kind_of[$r]=$(select_kind "$r")
     base=${base_of[$r]:-$default_base}
     base_of[$r]=$base
     if [ "$DRY_RUN" = false ]; then
@@ -516,7 +557,7 @@ cmd_create_or_add() {
       local_exists=0; remote_exists=0
       git -C "$repo" show-ref --verify --quiet "refs/heads/$key" && local_exists=1
       git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$key" && remote_exists=1
-      gb=$(git_base "$r" "$base") || { errors+=("$r: unable to resolve base '$base'"); continue; }
+      gb=$(git_base "$repo" "$base") || { errors+=("$r: unable to resolve base '$base'"); continue; }
       commit=$(git -C "$repo" rev-parse --verify --quiet "$gb^{commit}") || { errors+=("$r: base '$base' ($gb) is not a valid revision"); continue; }
     fi
     if [ "$(printf '%s\n' "$commit" | grep -c .)" -ne 1 ]; then
@@ -576,7 +617,7 @@ cmd_create_or_add() {
       fi
       if ! run "${JJ[@]}" -R "$repo" workspace add --name "$key" -r "$start" "$abs_dest"; then
         if jj_workspace_exists "$repo" "$key"; then
-          manifest_set_member "$key" "$r" jj "$base" "${commit_of[$r]}"
+          manifest_set_member "$key" "$r" "${kind_of[$r]}" jj "$base" "${commit_of[$r]}"
           die "$r: 'jj workspace add' failed after creating the workspace; inspect it, then run '$SCRIPT_NAME drop $key $r --force'"
         fi
         die "$r: 'jj workspace add' failed; members created so far stay in $(manifest_path "$key")"
@@ -586,7 +627,7 @@ cmd_create_or_add() {
           warn "$r: unable to create bookmark $key; create it with 'jj bookmark create $key -r @-' inside $dest"
       fi
     else
-      gb=$(git_base "$r" "$base")
+      gb=$(git_base "$repo" "$base")
       if [ "${start_of[$r]}" = existing ]; then
         if [ -n "${track_of[$r]:-}" ]; then
           run git -C "$repo" worktree add --relative-paths -b "$key" "$abs_dest" "origin/$key" ||
@@ -600,7 +641,7 @@ cmd_create_or_add() {
       fi
     fi
     if [ "$DRY_RUN" = false ]; then
-      manifest_set_member "$key" "$r" "${vcs_of[$r]}" "$base" "${commit_of[$r]}"
+      manifest_set_member "$key" "$r" "${kind_of[$r]}" "${vcs_of[$r]}" "$base" "${commit_of[$r]}"
     fi
     info "$r: $dest on branch $key (base $base)"
   done
@@ -621,6 +662,9 @@ member_state() {
   local repo dest out rc gb bm_commit pr
   repo=$(repo_dir "$r")
   dest=$(member_dir "$key" "$r")
+  local known_kind=yes
+  member_query_context "$key" "$r" || known_kind=no
+  S_KIND=$Q_KIND
   S_VCS=$(manifest_get "$key" "$r" vcs)
   S_BASE=$(manifest_get "$key" "$r" base)
   S_BASE_COMMIT=$(manifest_get "$key" "$r" base_commit)
@@ -634,9 +678,14 @@ member_state() {
     S_ERROR="$repo is missing"
     return 0
   fi
+  if [ "$known_kind" = no ]; then
+    S_ERROR="unknown member kind '$S_KIND'"
+    return 0
+  fi
+  local query_repo=$Q_REPO wc_revset=$Q_WC
 
   if [ "$S_VCS" = jj ]; then
-    jj_workspace_exists "$repo" "$key" || S_WORKSPACE=no
+    jj_workspace_exists "$query_repo" "$Q_WS_NAME" || S_WORKSPACE=no
     # Snapshot the member so that queries from the repository see its files.
     if [ "$S_PRESENT" = yes ] && [ "$S_WORKSPACE" = yes ]; then
       rc=0
@@ -650,43 +699,43 @@ member_state() {
         fi
       fi
     fi
-    out=$(jj_count "$repo" "bookmarks(exact:\"$key\")") || { S_ERROR="unable to query bookmark $key"; return 0; }
+    out=$(jj_count "$query_repo" "bookmarks(exact:\"$key\")") || { S_ERROR="unable to query bookmark $key"; return 0; }
     if [ "$out" -eq 0 ]; then
       S_BOOKMARK=missing
     else
-      S_COMMITS=$(jj_count "$repo" "($S_BASE)..bookmarks(exact:\"$key\")") ||
+      S_COMMITS=$(jj_count "$query_repo" "($S_BASE)..bookmarks(exact:\"$key\")") ||
         { S_ERROR="base '$S_BASE' no longer resolves"; return 0; }
-      bm_commit=$(jj_commit "$repo" "bookmarks(exact:\"$key\")") ||
+      bm_commit=$(jj_commit "$query_repo" "bookmarks(exact:\"$key\")") ||
         { S_ERROR="unable to resolve bookmark $key"; return 0; }
       if [ "$bm_commit" = "$S_BASE_COMMIT" ]; then
         S_AT_BASE=yes
       else
-        out=$(jj_count "$repo" "bookmarks(exact:\"$key\") & ::remote_bookmarks(remote=exact:\"upstream\")") ||
+        out=$(jj_count "$query_repo" "bookmarks(exact:\"$key\") & ::remote_bookmarks(remote=exact:\"upstream\")") ||
           { S_ERROR="unable to compare $key with upstream"; return 0; }
         [ "$out" -eq 0 ] || S_MERGED=upstream
       fi
     fi
     if [ "$S_WORKSPACE" = yes ]; then
-      out=$(jjq "$repo" log --no-graph -r "\"$key\"@" -T 'empty') ||
+      out=$(jjq "$query_repo" log --no-graph -r "$wc_revset" -T 'empty') ||
         { S_ERROR="unable to read the working-copy commit of $key"; return 0; }
       [ "$out" != false ] || S_UNCOMMITTED=yes
       if [ "$S_BOOKMARK" = ok ]; then
-        S_LAG=$(jj_count "$repo" "bookmarks(exact:\"$key\")..\"$key\"@-") ||
+        S_LAG=$(jj_count "$query_repo" "bookmarks(exact:\"$key\")..$wc_revset-") ||
           { S_ERROR="unable to compare $key with the working copy"; return 0; }
       fi
-      S_UNPUBLISHED=$(jj_count "$repo" "(($S_BASE)..\"$key\"@) ~ empty() ~ ::remote_bookmarks(exact:\"$key\", exact:\"origin\")") ||
+      S_UNPUBLISHED=$(jj_count "$query_repo" "(($S_BASE)..$wc_revset) ~ empty() ~ ::remote_bookmarks(exact:\"$key\", exact:\"origin\")") ||
         { S_ERROR="unable to count unpublished commits"; return 0; }
     fi
   else
-    gb=$(git_base "$r" "$S_BASE") || { S_ERROR="unable to resolve base $S_BASE"; return 0; }
-    if git -C "$repo" show-ref --verify --quiet "refs/heads/$key"; then
-      S_COMMITS=$(git -C "$repo" rev-list --count "$gb..refs/heads/$key" 2>/dev/null) ||
+    gb=$(git_base "$query_repo" "$S_BASE") || { S_ERROR="unable to resolve base $S_BASE"; return 0; }
+    if git -C "$query_repo" show-ref --verify --quiet "refs/heads/$key"; then
+      S_COMMITS=$(git -C "$query_repo" rev-list --count "$gb..refs/heads/$key" 2>/dev/null) ||
         { S_ERROR="base '$S_BASE' no longer resolves"; return 0; }
-      bm_commit=$(git -C "$repo" rev-parse "refs/heads/$key")
+      bm_commit=$(git -C "$query_repo" rev-parse "refs/heads/$key")
       if [ "$bm_commit" = "$S_BASE_COMMIT" ]; then
         S_AT_BASE=yes
       else
-        out=$(git -C "$repo" for-each-ref --contains "$bm_commit" --format='%(refname)' refs/remotes/upstream/) ||
+        out=$(git -C "$query_repo" for-each-ref --contains "$bm_commit" --format='%(refname)' refs/remotes/upstream/) ||
           { S_ERROR="unable to compare $key with upstream"; return 0; }
         [ -z "$out" ] || S_MERGED=upstream
       fi
@@ -696,7 +745,7 @@ member_state() {
     if [ "$S_PRESENT" = yes ]; then
       out=$(git -C "$dest" status --porcelain) || { S_ERROR="git status failed in $dest"; return 0; }
       [ -z "$out" ] || S_UNCOMMITTED=yes
-      if git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$key"; then
+      if git -C "$query_repo" show-ref --verify --quiet "refs/remotes/origin/$key"; then
         S_UNPUBLISHED=$(git -C "$dest" rev-list --count HEAD "^$gb" "^refs/remotes/origin/$key") ||
           { S_ERROR="unable to count unpublished commits"; return 0; }
       else
@@ -718,12 +767,12 @@ member_state() {
 }
 
 member_state_json() {
-  jq -n --arg key "$1" --arg repo "$2" --arg vcs "$S_VCS" --arg base "$S_BASE" \
+  jq -n --arg key "$1" --arg repo "$2" --arg kind "$S_KIND" --arg vcs "$S_VCS" --arg base "$S_BASE" \
     --arg present "$S_PRESENT" --arg workspace "$S_WORKSPACE" --arg stale "$S_STALE" \
     --arg uncommitted "$S_UNCOMMITTED" --argjson commits "$S_COMMITS" --argjson lag "$S_LAG" \
     --argjson unpublished "$S_UNPUBLISHED" --arg merged "$S_MERGED" --arg pr "$S_PR" \
     --arg bookmark "$S_BOOKMARK" --arg at_base "$S_AT_BASE" --arg unsupported "$S_UNSUPPORTED" --arg error "$S_ERROR" \
-    '{key: $key, repo: $repo, vcs: $vcs, base: $base, present: ($present == "yes"),
+    '{key: $key, repo: $repo, kind: $kind, vcs: $vcs, base: $base, present: ($present == "yes"),
       workspace: ($workspace == "yes"), stale: ($stale == "yes"),
       uncommitted: ($uncommitted == "yes"), commits: $commits, lag: $lag,
       unpublished: $unpublished, merged: $merged, pr: (if $pr == "" then null else $pr end),
@@ -733,7 +782,7 @@ member_state_json() {
 }
 
 member_state_line() {
-  local line="$1/$2: "
+  local line="$1/$2: kind=$S_KIND "
   if [ -n "$S_ERROR" ]; then
     printf '%serror: %s\n' "$line" "$S_ERROR"
     return
@@ -808,7 +857,12 @@ remove_members() {
   for r in "$@"; do
     if [ -n "${seen[$r]:-}" ]; then errors+=("$r: listed twice"); continue; fi
     seen[$r]=1
-    [ -n "$(manifest_get "$key" "$r" vcs)" ] || errors+=("$r: not a member of '$key'")
+    if [ -z "$(manifest_get "$key" "$r" vcs)" ]; then
+      errors+=("$r: not a member of '$key'")
+    elif ! member_query_context "$key" "$r"; then
+      # Also with --force: this script does not know how to remove it.
+      errors+=("$r: unknown member kind '$Q_KIND'")
+    fi
   done
   if [ "${#errors[@]}" -gt 0 ]; then
     printf '  %s\n' "${errors[@]}" >&2
@@ -977,11 +1031,12 @@ cmd_list() {
   local -a manifests=()
   for k in $(all_keys); do manifests+=("$(manifest_path "$k")"); done
   if [ "$json" = true ]; then
-    if [ "${#manifests[@]}" -eq 0 ]; then echo '[]'; else jq -s . "${manifests[@]}"; fi
+    # A version 1 member has no kind; show it as linked.
+    if [ "${#manifests[@]}" -eq 0 ]; then echo '[]'; else jq -s 'map(.repos |= map_values(.kind //= "linked"))' "${manifests[@]}"; fi
     return 0
   fi
   for k in "${manifests[@]}"; do
-    jq -r '"\(.key)\tissue=\(.issue // "-")\t" + ([.repos | to_entries[] | "\(.key)(\(.value.base))"] | join(" "))' "$k"
+    jq -r '"\(.key)\tissue=\(.issue // "-")\t" + ([.repos | to_entries[] | "\(.key)[\(.value.kind // "linked")](\(.value.base))"] | join(" "))' "$k"
   done
 }
 
@@ -1043,6 +1098,11 @@ cmd_prune() {
       repo=$(repo_dir "$member")
       local present=yes ws=yes vcs
       vcs=$(manifest_get "$k" "$member" vcs)
+      if ! member_query_context "$k" "$member"; then
+        issues=$((issues + 1))
+        warn "$k/$member: unknown member kind '$Q_KIND'; member kept"
+        continue
+      fi
       [ -d "$(member_dir "$k" "$member")" ] || present=no
       if [ ! -e "$repo/.git" ]; then
         ws=no
@@ -1127,13 +1187,13 @@ fix_hint() {
     jjq "$repo" log --no-graph --limit 1 \
       -r "::trunk() & (description(substring:\"$FIX_ISSUE_REF\") | description(substring:\"$FIX_COMMIT_REF\"))" \
       -T 'commit_id.short()' 2>/dev/null || true
-  elif trunk=$(git_trunk_ref "$r"); then
+  elif trunk=$(git_trunk_ref "$repo"); then
     git -C "$repo" log -1 --format=%h --grep "$FIX_ISSUE_REF" --grep "$FIX_COMMIT_REF" --fixed-strings "$trunk" 2>/dev/null || true
   fi
 }
 
 cmd_repos() {
-  local json=false r reason hint
+  local json=false r reason hint kind
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --json) json=true ;;
@@ -1146,9 +1206,13 @@ cmd_repos() {
     reason=${UNSUPPORTED[$r]:-}
     hint=''
     [ -z "$reason" ] || hint=$(fix_hint "$r")
+    # create refuses an unsupported repository, so it has no kind.
+    kind=''
+    [ -n "$reason" ] || kind=$(select_kind "$r")
     if [ "$json" = true ]; then
-      objs+=("$(jq -n --arg repo "$r" --arg reason "$reason" --arg hint "$hint" \
-        '{repo: $repo, supported: ($reason == ""), reason: (if $reason == "" then null else $reason end),
+      objs+=("$(jq -n --arg repo "$r" --arg reason "$reason" --arg hint "$hint" --arg kind "$kind" \
+        '{repo: $repo, supported: ($reason == ""), kind: (if $kind == "" then null else $kind end),
+          reason: (if $reason == "" then null else $reason end),
           fix_commit_on_trunk: (if $hint == "" then null else $hint end)}')")
     elif [ -z "$reason" ]; then
       printf '%s\tsupported\n' "$r"

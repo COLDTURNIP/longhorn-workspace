@@ -1,8 +1,10 @@
 # Worktree Set Router
 
 This file applies to everything under `worktree/`. Each `worktree/<key>/`
-is a worktree set: one jj workspace (a Git worktree) per member repository,
-all on the branch `<key>`. Create, inspect, and remove sets with
+is a worktree set: one member per repository, all on the branch `<key>`.
+Its `worktree.json` records the `kind` of each member. A `linked` member is
+a Git worktree of `repo/<repo>`, and a jj workspace when the repository uses
+jj. Create, inspect, and remove sets with
 `skill://worktree-set` and `scripts/worktree.sh`.
 
 ## Working in a member
