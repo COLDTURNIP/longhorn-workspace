@@ -85,11 +85,9 @@ Subcommands:
   add <key> <repo>... [create options]
         Add member repositories to an existing set.
   drop <key> <repo>... [--force] [--delete-bookmarks] [-n|--dry-run]
-        Remove member repositories from a set. Refuses a set with a clone
-        member (not supported yet).
+        Remove member repositories from a set.
   remove <key> [--force] [--delete-bookmarks] [--archive] [-n|--dry-run]
-        Remove the whole set. Refuses a set with a clone member (not
-        supported yet).
+        Remove the whole set. A kept clone member keeps the set.
   list [--json]
         List sets with their members, kinds, and bases.
   status [<key>] [--remote] [--json]
@@ -127,13 +125,31 @@ directory. A repository that uses Git alternates cannot be a clone member.
 
 Remove options:
   --force                  remove even with uncommitted or unpublished work;
-                           jj members keep it as a commit in the repository,
-                           Git-only members get a 'git stash push -u' first.
-                           Ignored files (build output, .env) are deleted.
+                           linked jj members keep it as a commit in the
+                           repository, linked Git-only members get a 'git
+                           stash push -u' first, clone members fetch the
+                           work that <key> does not hold into repo/<repo> as
+                           the branch <key>-wip. Ignored files (build
+                           output, .env) are deleted.
   --delete-bookmarks       forget the local <key> branch when it still points at
                            its base commit or its commits are on an upstream
                            branch; remote branches are never touched
   --archive                copy the manifest into the matching ticket/ folder
+
+Before a clone member is deleted, its branch <key> is fetched into
+repo/<repo> as the local branch <key>, fast-forward only, also with
+--force. With --force, work that <key> does not contain goes to the
+branch <key>-wip of repo/<repo> first. The command refuses before it
+removes anything, also with --force, when the path of a clone is not a
+plain directory, or when an existing clone has an unknown state, no
+<key>, or work that a commit cannot hold (files that jj did not snapshot,
+embedded repositories, submodules, assume-unchanged or skip-worktree
+files). When the <key> of repo/<repo> is not an ancestor of the <key> of
+the clone, the clone stays, also with --force, the other members are
+removed, and the command exits 1. A clone whose directory is gone leaves
+the manifest only with --force. After the fetch-back, the clone is
+deleted, then its jj repo config directory (only the one named by its
+.jj/repo/config-id).
 
 Dry-run (-n) never creates, removes, or forgets anything, but computing member
 state still snapshots each member like any jj command.
@@ -407,8 +423,10 @@ try_lock_set() {
 
 # Remove Git worktree metadata whose member directory under worktree/ is gone.
 # Unlike 'git worktree prune' this leaves entries outside worktree/ alone.
+# prune_set_worktree_entries <repo> [<key>]: <key> is a set that the caller
+# is removing members from.
 prune_set_worktree_entries() {
-  local repo=$1 common meta target found=0 k clones
+  local repo=$1 own_key=${2:-} common meta target found=0 k clones
   common=$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null) || return 0
   case "$common" in /*) ;; *) common="$repo/$common" ;; esac
   for meta in "$common"/worktrees/*/; do
@@ -418,10 +436,11 @@ prune_set_worktree_entries() {
     case "$target" in /*) ;; *) target=$(realpath -m "${meta}$target") ;; esac
     case "$target" in "$ROOT/worktree/"*) ;; *) continue ;; esac
     [ ! -e "$target" ] || continue
-    # A set with a clone member stays as it is; fail closed.
+    # A set with a clone member stays as it is, unless the caller removes
+    # members from it; fail closed.
     k=${target#"$ROOT/worktree/"}
     k=${k%%/*}
-    if [ -f "$(manifest_path "$k")" ]; then
+    if [ "$k" != "$own_key" ] && [ -f "$(manifest_path "$k")" ]; then
       clones=$(set_clone_members "$k" 2>/dev/null) || continue
       [ -z "$clones" ] || continue
     fi
@@ -486,16 +505,23 @@ clone_config_dir() {
   printf '%s\n' "$path"
 }
 
-# delete_clone <abs-dir>: delete a clone member directory and its jj repo
-# config directory.
+# delete_clone <abs-dir>: delete a clone member directory, then its jj repo
+# config directory, which is found before the directory is deleted.
 delete_clone() {
-  local dir=$1 cfg
-  if cfg=$(clone_config_dir "$dir"); then
-    run rm -rf -- "$cfg" || return 1
-  elif [ -d "$dir/.jj" ]; then
-    warn "unable to find the jj repo config directory of $dir; it stays under \$XDG_CONFIG_HOME/jj/repos/; show it to the user"
+  local dir=$1 cfg=''
+  if [ "$DRY_RUN" = true ]; then
+    # 'jj config path' can create a missing config directory.
+    info "[DRY-RUN] rm -rf -- $dir, then its jj repo config directory (named by its .jj/repo/config-id)"
+    return 0
   fi
-  run rm -rf -- "$dir"
+  if ! cfg=$(clone_config_dir "$dir"); then
+    cfg=''
+    if [ -d "$dir/.jj" ]; then
+      warn "unable to find the jj repo config directory of $dir; it stays under \$XDG_CONFIG_HOME/jj/repos/; show it to the user"
+    fi
+  fi
+  run rm -rf -- "$dir" || return 1
+  [ -z "$cfg" ] || run rm -rf -- "$cfg"
 }
 
 # clone_failed <repo> <abs-dir> <key> <message>: undo a clone member that
@@ -1099,7 +1125,7 @@ member_state() {
       S_BOOKMARK=missing
     fi
     if [ "$S_PRESENT" = yes ]; then
-      out=$(git -C "$dest" status --porcelain) || { S_ERROR="git status failed in $dest"; return 0; }
+      out=$(git -C "$dest" status --porcelain --untracked-files=normal) || { S_ERROR="git status failed in $dest"; return 0; }
       [ -z "$out" ] || S_UNCOMMITTED=yes
       if git -C "$query_repo" show-ref --verify --quiet "refs/remotes/origin/$key"; then
         S_UNPUBLISHED=$(git -C "$dest" rev-list --count HEAD "^$gb" "^refs/remotes/origin/$key") ||
@@ -1202,17 +1228,278 @@ cmd_status() {
 # ---------------------------------------------------------------------------
 # drop / remove
 
+# Refs that the fetch-back writes in a clone member just before it fetches
+# them; jj does not import this namespace, and the clone is deleted next.
+FETCH_BACK_NS=refs/worktree-sh
+
+# git_branch_commit <dir> <branch>: print the commit of a local branch, or
+# nothing when the branch does not exist; return 1 when the lookup fails.
+git_branch_commit() {
+  local rc=0
+  git -C "$1" show-ref --exists "refs/heads/$2" 2>/dev/null || rc=$?
+  case "$rc" in
+    0) git -C "$1" rev-parse --verify --quiet "refs/heads/$2^{commit}" ;;
+    2) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# jj_bookmark_commit <repo> <name>: print the commit of a local bookmark, or
+# nothing when it does not exist; return 1 when the lookup fails or the
+# bookmark is conflicted.
+jj_bookmark_commit() {
+  local out
+  out=$(jjq "$1" bookmark list "exact:$2" \
+    -T 'if(!remote, if(conflict, "conflict", if(normal_target, normal_target.commit_id(), "")) ++ "\n")') || return 1
+  out=$(printf '%s\n' "$out" | grep -v '^$') || out=''
+  case "$out" in
+    *conflict*|*$'\n'*) return 1 ;;
+  esac
+  printf '%s' "$out"
+}
+
+# git_wip_commit <dir> <key>: print a commit, on top of HEAD, of every file
+# in <dir> that is not ignored. When the index differs from HEAD, the
+# commit has a second parent that holds the index, as 'git stash' does. The
+# commits get the date of HEAD, so the same work gives the same commit. The
+# index and the files of <dir> do not change.
+git_wip_commit() {
+  local dir=$1 key=$2 head head_tree date itree wtree index tmp icommit
+  local -a parents=()
+  head=$(git -C "$dir" rev-parse --verify --quiet 'HEAD^{commit}') || return 1
+  head_tree=$(git -C "$dir" rev-parse --verify --quiet "$head^{tree}") || return 1
+  date=$(git -C "$dir" log -1 --format=%cD "$head") || return 1
+  itree=$(git -C "$dir" write-tree) || return 1
+  index=$(git -C "$dir" rev-parse --path-format=absolute --git-path index) || return 1
+  tmp=$(mktemp) || return 1
+  if ! { cp -- "$index" "$tmp" &&
+    GIT_INDEX_FILE=$tmp git -C "$dir" add --all &&
+    wtree=$(GIT_INDEX_FILE=$tmp git -C "$dir" write-tree); }; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  rm -f -- "$tmp" || return 1
+  parents=(-p "$head")
+  if [ "$itree" != "$head_tree" ]; then
+    icommit=$(GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
+      git -C "$dir" commit-tree "$itree" -p "$head" -m "index on $key") || return 1
+    parents+=(-p "$icommit")
+  fi
+  GIT_AUTHOR_DATE=$date GIT_COMMITTER_DATE=$date \
+    git -C "$dir" commit-tree "$wtree" "${parents[@]}" -m "$SCRIPT_NAME remove $key: uncommitted work"
+}
+
+keep_clone() { warn "$1: keeping the clone $2: $3"; }
+
+# clone_inspect <key> <repo>: inspect a clone member before its removal.
+# Sets CI_BLOCK (why the clone must stay also with --force, or empty),
+# CI_DIRTY (yes: the working copy has changes), CI_WORK (yes: work that
+# <key> does not contain), and CI_KEY (the commit of <key> in the clone).
+# For jj, the working copy is snapshotted first.
+clone_inspect() {
+  local key=$1 r=$2 dest dir vcs base_commit stop out n=0 phys
+  dest=$(member_dir "$key" "$r")
+  dir="$ROOT/$dest"
+  CI_BLOCK=''; CI_DIRTY=no; CI_WORK=no; CI_KEY=''
+  { vcs=$(manifest_get "$key" "$r" vcs) && base_commit=$(manifest_get "$key" "$r" base_commit); } ||
+    { CI_BLOCK="unable to read the manifest"; return 0; }
+  # Removal deletes this directory: it must be the clone itself, with no
+  # symbolic link on its path.
+  phys=$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd -P) || phys=''
+  if [ "$phys" != "$dir" ] || [ -L "$dir" ]; then
+    CI_BLOCK="its path $dest is not a plain directory under $(set_dir "$key")"; return 0
+  fi
+  if [ ! -e "$(repo_dir "$r")/.git" ]; then
+    CI_BLOCK="$(repo_dir "$r") is missing, so branch $key cannot be fetched back"; return 0
+  fi
+  if [ "$vcs" = jj ]; then
+    # Without --ignore-working-copy: snapshot the working copy first.
+    "${JJ[@]}" -R "$dir" log --no-graph -r @ -T '""' >/dev/null ||
+      { CI_BLOCK="unable to snapshot its working copy"; return 0; }
+  fi
+  # Work that a commit of the clone cannot hold: files that jj did not
+  # snapshot (too large, or not auto-tracked), embedded repositories and
+  # submodules, and files that Git does not inspect (assume-unchanged,
+  # skip-worktree). Git shows the first two as untracked.
+  local tmp entry
+  local -a entries=() lost=()
+  tmp=$(mktemp) || { CI_BLOCK="unable to make a temporary file"; return 0; }
+  # NUL-separated: Git quotes paths with special characters otherwise.
+  if ! git -C "$dir" status --porcelain -z --untracked-files=all --ignore-submodules=none >"$tmp"; then
+    rm -f -- "$tmp"; CI_BLOCK="git status failed"; return 0
+  fi
+  mapfile -d '' -t entries <"$tmp"
+  [ "${#entries[@]}" -eq 0 ] || CI_DIRTY=yes
+  for entry in "${entries[@]}"; do
+    case "$entry" in
+      '?? '*/) lost+=("${entry#?? }") ;;
+      '?? '*) [ "$vcs" = git ] || lost+=("${entry#?? }") ;;
+    esac
+  done
+  if [ "${#lost[@]}" -gt 0 ]; then
+    rm -f -- "$tmp"
+    CI_BLOCK="a commit cannot hold these files or directories, so they would be lost: ${lost[*]}; track them ('jj file track'), ignore, move, or delete them"
+    return 0
+  fi
+  if ! git -C "$dir" ls-files -z -v -s >"$tmp"; then
+    rm -f -- "$tmp"; CI_BLOCK="git ls-files failed"; return 0
+  fi
+  local rc=0
+  grep -q -z -E '^(S|[a-z]) |^[A-Za-z] 160000 ' "$tmp" || rc=$?
+  rm -f -- "$tmp"
+  case "$rc" in
+    0) CI_BLOCK="it has submodules, or files marked assume-unchanged or skip-worktree; remove them or clear the marks"; return 0 ;;
+    1) ;;
+    *) CI_BLOCK="unable to read the index flags"; return 0 ;;
+  esac
+  if [ "$vcs" = jj ]; then
+    stop='root()'
+    [ -z "$base_commit" ] || stop=$base_commit
+    CI_KEY=$(jj_bookmark_commit "$dir" "$key") ||
+      { CI_BLOCK="unable to resolve bookmark $key, or it is conflicted; resolve it inside the clone"; return 0; }
+    n=$(jj_count "$dir" "(::@ ~ ::(bookmarks(exact:\"$key\") | remote_bookmarks() | $stop)) ~ empty()") ||
+      { CI_BLOCK="unable to find work beyond $key"; return 0; }
+    out=$(jjq "$dir" log --no-graph -r @ -T 'empty') || { CI_BLOCK="unable to read its working copy"; return 0; }
+    if [ "$out" = true ]; then CI_DIRTY=no; else CI_DIRTY=yes; fi
+  else
+    CI_KEY=$(git_branch_commit "$dir" "$key") || { CI_BLOCK="unable to resolve branch $key"; return 0; }
+    if [ -n "$CI_KEY" ]; then
+      n=$(git -C "$dir" rev-list --count HEAD --not "$CI_KEY" --remotes ${base_commit:+"$base_commit"}) ||
+        { CI_BLOCK="unable to find work beyond $key"; return 0; }
+    fi
+  fi
+  if [ -z "$CI_KEY" ]; then
+    CI_BLOCK="it has no branch $key to fetch back; create it again inside the clone (jj bookmark create $key -r <commit>, or git branch $key <commit>)"
+    return 0
+  fi
+  if [ "$CI_DIRTY" = yes ] || [ "$n" -gt 0 ]; then CI_WORK=yes; fi
+}
+
+# clone_fetch_back <key> <repo> <force>: fetch the branch <key> of a clone
+# member into the canonical checkout, fast-forward only, as the usage text
+# describes. Returns 1, after a warning, when the clone must stay.
+clone_fetch_back() {
+  local key=$1 r=$2 force=$3
+  local repo dest dir vcs dirty k_commit c_commit c_git c_wip wip='' out rc
+  repo=$(repo_dir "$r")
+  dest=$(member_dir "$key" "$r")
+  dir="$ROOT/$dest"
+  vcs=$(manifest_get "$key" "$r" vcs) || { keep_clone "$r" "$dest" "unable to read the manifest"; return 1; }
+  clone_inspect "$key" "$r"
+  if [ -n "$CI_BLOCK" ]; then keep_clone "$r" "$dest" "$CI_BLOCK"; return 1; fi
+  dirty=$CI_DIRTY
+  k_commit=$CI_KEY
+  if [ "$CI_WORK" = yes ] && [ "$force" = false ]; then
+    keep_clone "$r" "$dest" "it has work that branch $key does not contain; commit it and run '$SCRIPT_NAME bookmark $key', or pass --force to keep it as branch $key-wip in $repo"
+    return 1
+  fi
+
+  # The <key> and <key>-wip of the canonical checkout, from jj and from Git:
+  # they must agree.
+  { c_git=$(git_branch_commit "$repo" "$key") && c_wip=$(git_branch_commit "$repo" "$key-wip"); } ||
+    { keep_clone "$r" "$dest" "unable to resolve branch $key or $key-wip in $repo"; return 1; }
+  c_commit=$c_git
+  if [ "$vcs" = jj ]; then
+    run "${JJ[@]}" -R "$repo" --ignore-working-copy git import ||
+      { keep_clone "$r" "$dest" "'jj git import' failed in $repo"; return 1; }
+    { c_commit=$(jj_bookmark_commit "$repo" "$key") && out=$(jj_bookmark_commit "$repo" "$key-wip"); } ||
+      { keep_clone "$r" "$dest" "unable to resolve bookmark $key or $key-wip in $repo, or one is conflicted; resolve it there first"; return 1; }
+    # In a dry run without the import, a difference means that the real
+    # run would import a changed Git branch first.
+    if [ "$c_commit" != "$c_git" ] || [ "$out" != "$c_wip" ]; then
+      keep_clone "$r" "$dest" "bookmark $key or $key-wip in $repo differs from its Git branch; run 'jj git import' there and check the bookmarks first"
+      return 1
+    fi
+    c_wip=$out
+  fi
+
+  # 1. With --force, the work goes to <key>-wip, also when <key> diverges.
+  if [ "$CI_WORK" = yes ]; then
+    if [ "$vcs" = jj ] && [ "$dirty" = yes ]; then
+      wip=$(jj_commit "$dir" @)
+    elif [ "$vcs" = jj ]; then
+      wip=$(jj_commit "$dir" @-)
+    elif [ "$dirty" = no ]; then
+      wip=$(git -C "$dir" rev-parse --verify HEAD)
+    elif [ "$DRY_RUN" = false ]; then
+      wip=$(git_wip_commit "$dir" "$key")
+    else
+      info "[DRY-RUN] commit the files of $dest that are not ignored on top of HEAD, with a temporary index"
+      wip=HEAD
+    fi || { keep_clone "$r" "$dest" "unable to make a commit of its work"; return 1; }
+    # A dry run makes no commit for a Git-only clone, so it cannot compare.
+    if [ -n "$c_wip" ] && [ "$c_wip" != "$wip" ] && ! { [ "$DRY_RUN" = true ] && [ "$wip" = HEAD ]; }; then
+      keep_clone "$r" "$dest" "branch $key-wip exists in $repo already ($c_wip); rename it there, then run again"
+      return 1
+    fi
+    { run git -C "$dir" update-ref "$FETCH_BACK_NS/wip" "$wip" &&
+      run git -C "$repo" fetch --quiet --no-tags "$dir" "$FETCH_BACK_NS/wip:refs/heads/$key-wip"; } ||
+      { keep_clone "$r" "$dest" "unable to fetch its work into $repo as branch $key-wip"; return 1; }
+    if [ "$DRY_RUN" = true ]; then
+      info "[DRY-RUN] the work beyond $key would go to branch $key-wip in $repo"
+    else
+      if [ "$vcs" = jj ]; then
+        { "${JJ[@]}" -R "$repo" --ignore-working-copy git import >&2 &&
+          out=$(jj_bookmark_commit "$repo" "$key-wip") && [ "$out" = "$wip" ]; } ||
+          { keep_clone "$r" "$dest" "bookmark $key-wip in $repo is not at $wip after the fetch; run 'jj git import' in $repo, then run again"; return 1; }
+      fi
+      info "$r: work beyond $key saved as branch $key-wip in $repo"
+    fi
+  fi
+
+  # 2. and 3. Fast-forward only. The objects of the canonical checkout are
+  # read without a fetch, so the check changes nothing.
+  if [ -n "$c_commit" ] && [ "$c_commit" != "$k_commit" ]; then
+    rc=0
+    out=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) || rc=2
+    [ "$rc" -ne 0 ] ||
+      GIT_ALTERNATE_OBJECT_DIRECTORIES="$out/objects" git -C "$dir" merge-base --is-ancestor "$c_commit" "$k_commit" || rc=$?
+    case "$rc" in
+      0) ;;
+      1)
+        keep_clone "$r" "$dest" "branch $key in $repo is not an ancestor of branch $key in the clone, so a fetch-back would not be a fast-forward"
+        warn "$r:   $repo $key: $c_commit"
+        warn "$r:   $dest $key: $k_commit"
+        if [ "$vcs" = jj ]; then out="jj -R $repo bookmark rename $key $key-old"; else out="git -C $repo branch -m $key $key-old"; fi
+        warn "$r: to keep both, rename the branch in $repo ('$out'), or rebase the work of the clone onto $c_commit; then run the command again for $r"
+        return 1 ;;
+      *)
+        keep_clone "$r" "$dest" "unable to compare branch $key of $repo and of the clone"
+        return 1 ;;
+    esac
+  fi
+  if [ "$c_commit" != "$k_commit" ]; then
+    { run git -C "$dir" update-ref "$FETCH_BACK_NS/key" "$k_commit" &&
+      run git -C "$repo" fetch --quiet --no-tags "$dir" "$FETCH_BACK_NS/key:refs/heads/$key"; } ||
+      { keep_clone "$r" "$dest" "unable to fetch branch $key into $repo"; return 1; }
+  fi
+  # 4. jj makes bookmarks of the fetched branches; check the result before
+  # the clone goes.
+  if [ "$vcs" = jj ] && [ "$DRY_RUN" = false ]; then
+    { "${JJ[@]}" -R "$repo" --ignore-working-copy git import >&2 &&
+      out=$(jj_bookmark_commit "$repo" "$key") && [ "$out" = "$k_commit" ]; } ||
+      { keep_clone "$r" "$dest" "bookmark $key in $repo is not at $k_commit after the fetch; run 'jj git import' in $repo, then run again"; return 1; }
+  fi
+  if [ "$DRY_RUN" = true ]; then
+    info "[DRY-RUN] branch $key would be fetched back into $repo at ${k_commit:0:12}"
+  else
+    info "$r: branch $key fetched back into $repo at ${k_commit:0:12}"
+  fi
+}
+
 # remove_members <key> <force> <delete_bookmarks> <repo>...
 remove_members() {
   local key=$1 force=$2 delete_bookmarks=$3
   shift 3
   local r repo dest
-  local -a offenders=() errors=()
-  declare -A at_base_of=() merged_of=() present_of=() ws_of=() error_of=() dirty_of=() seen=()
+  local -a offenders=() errors=() blockers=()
+  declare -A at_base_of=() merged_of=() present_of=() ws_of=() error_of=() dirty_of=() kind_of=() seen=()
 
   for r in "$@"; do
     if [ -n "${seen[$r]:-}" ]; then errors+=("$r: listed twice"); continue; fi
     seen[$r]=1
+    # Removal deletes directories by this name; the manifest is input too.
+    if ! [[ $r =~ $REPO_NAME_RE ]]; then errors+=("$r: invalid repository name"); continue; fi
     if [ -z "$(manifest_get "$key" "$r" vcs)" ]; then
       errors+=("$r: not a member of '$key'")
     elif ! member_query_context "$key" "$r"; then
@@ -1220,20 +1507,23 @@ remove_members() {
       errors+=("$r: unknown member kind '$Q_KIND'")
     fi
   done
-  # Also with --force: deleting a clone would delete its branch. Refuse the
-  # whole set, so that no member of a set with a clone member is lost.
-  local m clones
-  clones=$(set_clone_members "$key") || refuse "unable to read the member kinds of '$key'; nothing was removed"
-  while IFS= read -r m; do
-    [ -n "$m" ] || continue
-    errors+=("$m: clone member; this version cannot remove a clone member (it cannot fetch branch $key back into $(repo_dir "$m") first), so drop and remove refuse a set with one")
-  done <<<"$clones"
   if [ "${#errors[@]}" -gt 0 ]; then
     printf '  %s\n' "${errors[@]}" >&2
     refuse "nothing was removed"
   fi
 
+  local phys
   for r in "$@"; do
+    dest=$(member_dir "$key" "$r")
+    # The removal of a clone member deletes its directory: the path must be
+    # a plain directory of the set, or not exist at all.
+    if [ "$(member_kind "$key" "$r")" = clone ] && { [ -e "$dest" ] || [ -L "$dest" ]; }; then
+      phys=$(CDPATH='' cd -- "$dest" 2>/dev/null && pwd -P) || phys=''
+      if [ "$phys" != "$ROOT/$dest" ]; then
+        blockers+=("$r: $dest is not a plain directory under $(set_dir "$key")")
+        continue
+      fi
+    fi
     member_state "$key" "$r"
     if [ "$S_STALE" = yes ]; then
       dest=$(member_dir "$key" "$r")
@@ -1242,6 +1532,7 @@ remove_members() {
     fi
     [ -z "$S_ERROR" ] || errors+=("$r: $S_ERROR")
     error_of[$r]=$S_ERROR
+    kind_of[$r]=$S_KIND
     present_of[$r]=$S_PRESENT
     ws_of[$r]=$S_WORKSPACE
     at_base_of[$r]=$S_AT_BASE
@@ -1250,20 +1541,45 @@ remove_members() {
     if [ "$S_PRESENT" = yes ] && { [ "$S_UNCOMMITTED" = yes ] || [ "$S_UNPUBLISHED" -gt 0 ]; }; then
       offenders+=("$r: uncommitted=$S_UNCOMMITTED unpublished=$S_UNPUBLISHED")
     fi
+    # A clone member that would stay also with --force stops the command
+    # before any member is removed.
+    if [ "$S_KIND" = clone ] && [ "$S_PRESENT" = yes ] && [ -n "$S_ERROR" ]; then
+      blockers+=("$r: its state is unknown ($S_ERROR), so branch $key cannot be fetched back")
+    elif [ "$S_KIND" = clone ] && [ "$S_PRESENT" = yes ]; then
+      clone_inspect "$key" "$r"
+      if [ -n "$CI_BLOCK" ]; then
+        blockers+=("$r: $CI_BLOCK")
+      elif [ "$CI_WORK" = yes ] && [ "$S_UNCOMMITTED" = no ] && [ "$S_UNPUBLISHED" -eq 0 ]; then
+        offenders+=("$r: work that branch $key does not contain")
+      fi
+    fi
   done
+  if [ "${#blockers[@]}" -gt 0 ]; then
+    printf '  %s\n' "${blockers[@]}" >&2
+    refuse "a clone member cannot be fetched back safely, also with --force; nothing was removed"
+  fi
   if [ "${#errors[@]}" -gt 0 ] && [ "$force" = false ]; then
     printf '  %s\n' "${errors[@]}" >&2
     refuse "unable to inspect every member; fix the errors or use --force"
   fi
   if [ "${#offenders[@]}" -gt 0 ] && [ "$force" = false ]; then
     printf '  %s\n' "${offenders[@]}" >&2
-    refuse "work would be left behind; commit and push it, or pass --force (jj keeps it as a commit, Git-only members stash it)"
+    refuse "work would be left behind; commit and push it, or pass --force (linked jj members keep it as a commit, linked Git-only members stash it, clone members fetch the work that $key does not hold into branch $key-wip)"
   fi
 
   for r in "$@"; do
     repo=$(repo_dir "$r")
     dest=$(member_dir "$key" "$r")
-    if [ "$(manifest_get "$key" "$r" vcs)" = jj ]; then
+    if [ "${kind_of[$r]}" = clone ]; then
+      # The clone can hold the only copy of its branch: fetch it back, also
+      # with --force, before the clone is deleted.
+      if [ "${present_of[$r]}" = no ]; then
+        warn "$r: the clone $dest is gone; there is nothing to fetch back"
+      else
+        clone_fetch_back "$key" "$r" "$force" || { R_KEPT+=("$r"); continue; }
+        delete_clone "$ROOT/$dest" || die "$r: unable to delete the clone $dest; branch $key is in $repo now"
+      fi
+    elif [ "$(manifest_get "$key" "$r" vcs)" = jj ]; then
       if [ "${present_of[$r]}" = yes ] && [ "${ws_of[$r]}" = yes ]; then
         run "${JJ[@]}" -R "$repo" workspace remove "$key" || die "$r: 'jj workspace remove' failed"
       elif [ "${ws_of[$r]}" = yes ]; then
@@ -1282,13 +1598,15 @@ remove_members() {
         run git -C "$repo" worktree remove --force "$ROOT/$dest" || die "$r: 'git worktree remove' failed"
       fi
     fi
-    prune_set_worktree_entries "$repo"
+    [ "${kind_of[$r]}" = clone ] || prune_set_worktree_entries "$repo" "$key"
 
     if [ "$delete_bookmarks" = true ]; then
       if [ -n "${error_of[$r]}" ]; then
         warn "$r: keeping branch $key because its state is unknown (${error_of[$r]})"
       elif [ "${at_base_of[$r]}" = yes ] || [ "${merged_of[$r]}" != no ]; then
-        if [ "$(manifest_get "$key" "$r" vcs)" = jj ]; then
+        if [ "${kind_of[$r]}" = clone ] && [ "$DRY_RUN" = true ]; then
+          info "[DRY-RUN] forget the fetched-back branch $key in $repo"
+        elif [ "$(manifest_get "$key" "$r" vcs)" = jj ]; then
           if [ "$(jj_count "$repo" "bookmarks(exact:\"$key\")")" -gt 0 ]; then
             run "${JJ[@]}" -R "$repo" --ignore-working-copy bookmark forget "exact:$key" ||
               warn "$r: unable to forget bookmark $key"
@@ -1301,12 +1619,12 @@ remove_members() {
       fi
     fi
     if [ "$DRY_RUN" = false ]; then manifest_del_member "$key" "$r"; fi
-    info "$r: removed from $key"
+    if [ "$DRY_RUN" = true ]; then info "[DRY-RUN] $r: would be removed from $key"; else info "$r: removed from $key"; fi
   done
 }
 
 parse_remove_opts() {
-  R_FORCE=false; R_DELETE_BOOKMARKS=false; R_ARCHIVE=false; R_ARGS=()
+  R_FORCE=false; R_DELETE_BOOKMARKS=false; R_ARCHIVE=false; R_ARGS=(); R_KEPT=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --force) R_FORCE=true ;;
@@ -1329,6 +1647,11 @@ cmd_drop() {
   manifest_require "$key"
   [ "$DRY_RUN" = true ] || lock_set "$key"
   remove_members "$key" "$R_FORCE" "$R_DELETE_BOOKMARKS" "${R_ARGS[@]:1}"
+  if [ "${#R_KEPT[@]}" -gt 0 ] && [ "$DRY_RUN" = true ]; then
+    refuse "[DRY-RUN] would keep clone member(s) ${R_KEPT[*]} (see the warnings above) and remove the other members"
+  elif [ "${#R_KEPT[@]}" -gt 0 ]; then
+    refuse "kept clone member(s) ${R_KEPT[*]} (see the warnings above); the other members were removed"
+  fi
 }
 
 cmd_remove() {
@@ -1340,14 +1663,32 @@ cmd_remove() {
   manifest_require "$key"
   set_path=$(set_dir "$key")
   [ "$DRY_RUN" = true ] || lock_set "$key"
-  local snapshot=''
+  # A removal that keeps a clone member keeps the manifest from before it
+  # in $kept_path, for the archive of a later removal.
+  local snapshot='' kept_path="$set_path/.worktree-archive.json"
   if [ "$R_ARCHIVE" = true ] && [ "$DRY_RUN" = false ]; then
     snapshot=$(mktemp)
-    cp "$(manifest_path "$key")" "$snapshot"
+    if [ -f "$kept_path" ]; then
+      # The kept copy, with the members that were added since.
+      jq -s '.[0] as $kept | .[1] as $now | $kept | .repos = ($kept.repos + $now.repos)' \
+        "$kept_path" "$(manifest_path "$key")" >"$snapshot"
+    else
+      cp "$(manifest_path "$key")" "$snapshot"
+    fi
   fi
   mapfile -t members < <(manifest_members "$key")
   if [ "${#members[@]}" -gt 0 ]; then
     remove_members "$key" "$R_FORCE" "$R_DELETE_BOOKMARKS" "${members[@]}"
+  fi
+  if [ "${#R_KEPT[@]}" -gt 0 ]; then
+    if [ "$DRY_RUN" = true ]; then
+      refuse "[DRY-RUN] would keep clone member(s) ${R_KEPT[*]} (see the warnings above), $set_path, and its manifest, and remove the other members"
+    fi
+    if [ -n "$snapshot" ]; then
+      manifest_write "$kept_path" <"$snapshot"
+      rm -f "$snapshot"
+    fi
+    refuse "kept clone member(s) ${R_KEPT[*]} (see the warnings above); the other members were removed; $set_path and its manifest stay"
   fi
   if [ "$DRY_RUN" = true ]; then
     info "[DRY-RUN] remove $(manifest_path "$key") and $set_path"
@@ -1371,7 +1712,7 @@ cmd_remove() {
     fi
     rm -f "$snapshot"
   fi
-  rm -f "$(manifest_path "$key")" "$set_path/.lock"
+  rm -f "$(manifest_path "$key")" "$set_path/.lock" "$kept_path"
   if rmdir "$set_path" 2>/dev/null; then
     info "Removed worktree set $key"
   else

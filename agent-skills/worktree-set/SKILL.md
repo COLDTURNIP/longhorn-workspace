@@ -40,9 +40,9 @@ still breaks its Makefile builds from a linked member
 (longhorn/longhorn#14427), so it joins as a clone member (`kind=clone`),
 unless its canonical checkout uses Git alternates.
 A clone member fetches by itself: the fetches of `repo/<name>` do not reach
-it, and you rebase it by hand inside the member. `drop`, `remove`, and
-`prune` do not support clone members yet: they keep a set with a clone
-member as it is, also its linked members.
+it, and you rebase it by hand inside the member. `prune` does not support
+clone members yet: it keeps a set with a clone member as it is, also its
+linked members.
 
 When `repos` reports a fix commit on trunk for an unsupported repository,
 tell the user the table in `scripts/worktree.sh` may be outdated; the user
@@ -106,17 +106,35 @@ Remove a set when the user asks or the ticket's PRs are merged. Run
 bash scripts/worktree.sh remove <key> [--delete-bookmarks] [--archive]
 ```
 
-- `remove` and `drop` refuse a set with a clone member, also with
-  `--force`: this version cannot fetch the branch of a clone back into
-  `repo/<name>` before it deletes the clone.
 - `remove` refuses while any member has uncommitted or unpublished work and
   names each one. `--force` overrides that guard; use it only with the
-  user's approval for that set. jj members keep the work as a commit and
-  Git-only members stash it, but ignored files (build output, `.env`) are
-  deleted in both.
+  user's approval for that set. Linked jj members keep the work as a commit,
+  linked Git-only members stash it, and clone members fetch it back (see
+  below). Ignored files (build output, `.env`) are deleted in all members.
+- Before `remove` or `drop` deletes a clone member, it fetches the clone's
+  `<key>` into `repo/<name>` as the local branch `<key>`, fast-forward only.
+  With `--force`, work that `<key>` does not contain goes to the branch
+  `<key>-wip` in `repo/<name>`; the script prints that name. Only these two
+  branches come back: other branches and stashes in the clone are deleted.
+- When `<key>` in `repo/<name>` is not an ancestor of the clone's `<key>`,
+  the clone stays, also with `--force`. The other members are removed, and
+  the command exits 1. Read the two commits that it prints, and ask the
+  user which work to keep. Then rename the branch in `repo/<name>` (for
+  example `jj bookmark rename <key> <key>-old`), or rebase the work of the
+  clone. Then run the same command again, with the same options (also
+  `--archive` and an approved `--force`); for `drop`, name only the
+  members that stayed.
+- Before it removes any member, `remove` or `drop` refuses, also with
+  `--force`, when an existing clone member has work that a commit cannot
+  hold (files that jj did not snapshot, an embedded repository or
+  submodule, files marked assume-unchanged or skip-worktree), has no
+  `<key>`, has an unknown state, or is not a plain directory. The message names the files
+  and what to do. A clone whose directory is gone leaves the set only with
+  `--force`.
 - `--delete-bookmarks` forgets a local `<key>` branch only when it still
   points at its starting commit or an upstream branch contains its commits;
-  remote branches stay. A rebase- or squash-merged branch is kept: after
+  remote branches stay. For a clone member, the rule applies to the branch
+  that was fetched back. A rebase- or squash-merged branch is kept: after
   confirming the merged PR, forget it with `jj bookmark forget <key>` in
   `repo/<name>`.
 - `--archive` copies the manifest into the matching `ticket/*-<issue>-*/`

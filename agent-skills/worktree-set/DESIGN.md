@@ -174,22 +174,67 @@ reconciles them.
   becomes an `error` so that guards fail closed. For a clone member the
   queries run in the clone, with `@` instead of `"<key>"@`, because its jj
   workspace is `default`; its refs are as new as its last fetch.
-- `drop`/`remove` refuse a set with a clone member, also with `--force`,
-  and `prune` reports such a set and keeps all of its members, until the
-  fetch of the clone's branch back into the canonical checkout exists:
-  deleting the clone would delete the branch.
+- `prune` reports a set with a clone member and keeps all of its members.
 - `drop`/`remove` inspect every member first, run `update-stale` on stale
   members (jj 0.46 `workspace remove` refuses stale workspaces,
   jj-vcs/jj#10276), refuse uncommitted or unpublished work unless `--force`,
   then `jj workspace remove` (or `forget` when the directory is gone). A
-  forced Git-only member is stashed with `git stash push --include-untracked`
+  forced linked Git-only member is stashed with `git stash push --include-untracked`
   before `git worktree remove --force`. Afterwards only Git worktree metadata
   for missing directories under `worktree/` is removed; `git worktree prune`
-  is never run. `--delete-bookmarks` runs `jj bookmark forget exact:<key>`
+  is never run. A clone member is fetched back first, as the next item
+  describes. `--delete-bookmarks` runs `jj bookmark forget exact:<key>`
   (local only) or `git branch -D` when the branch is at `base_commit` or
-  `merged` is not `no`. `remove --archive` archives a copy of the manifest
-  taken before any member is removed. `remove` deletes only the manifest and
+  `merged` is not `no`. For a clone member, it applies to the fetched-back
+  `<key>` in the canonical checkout. `remove --archive` archives a copy of
+  the manifest taken before any member is removed. `remove` deletes only the manifest and
   lock, then `rmdir`s the set; leftover files are reported.
+- A clone member can hold the only copy of new work. Thus `drop` and
+  `remove` fetch its branch back into the canonical checkout before they
+  delete the clone, also with `--force`. The steps, after the guards:
+  1. Checks in the guard pass, before any member is removed, that refuse
+     the command also with `--force`: the path of the clone is not a plain
+     directory of the set (also a symbolic link); its state is unknown (a
+     failed query, no `.git`); the clone has no `<key>`; it has work that a
+     commit cannot hold (files that jj did not snapshot because they are
+     too large or not auto-tracked, embedded repositories, submodules,
+     files marked assume-unchanged or skip-worktree). In the removal step,
+     the clone also stays when the jj bookmark and the Git branch `<key>`
+     or `<key>-wip` of the canonical checkout do not agree after a
+     `jj git import`. A clone whose directory is gone leaves the manifest
+     only with `--force`, as a linked member does; there is nothing to
+     fetch back.
+  2. Work that `<key>` does not contain is a non-empty working copy, or
+     non-empty commits of the working-copy history that `<key>`, a remote
+     branch, and `base_commit` do not contain. Without `--force`, such work
+     keeps the clone. With `--force`, it goes to the local branch
+     `<key>-wip` of the canonical checkout, and the script prints that
+     name. jj takes `@`, or `@-` when `@` is empty. A Git-only clone gets a
+     commit of all files that Git does not ignore, on top of `HEAD`, made
+     with a temporary index. When the index differs from `HEAD`, the commit
+     has a second parent with the index, as `git stash` does. These commits
+     get the date of `HEAD`, so a retry with the same work gives the same
+     commit. An existing `<key>-wip` at another commit keeps the clone.
+  3. `<key>` is fetched into the canonical checkout as the local branch
+     `<key>`, fast-forward only. The refspec has no `+`. First the script
+     checks the ancestry with the objects of the canonical checkout, read
+     through `GIT_ALTERNATE_OBJECT_DIRECTORIES`, so the check changes
+     nothing.
+  4. When the canonical `<key>` is not an ancestor of the clone's `<key>`,
+     the clone and its manifest entry stay, also with `--force`. The work
+     of step 2 is already in `<key>-wip`. The script prints both commits
+     and how to resolve: rename the canonical branch, or rebase the work in
+     the clone. The other members are removed, and the command exits 1.
+     `remove` keeps the set and its manifest. With `--archive`, it keeps
+     the manifest from before the removal in
+     `worktree/<key>/.worktree-archive.json`. A later `remove --archive`
+     archives that copy, with the members that `add` gave the set since.
+  5. For jj, `jj git import` makes bookmarks of the fetched branches, and
+     the script checks that `<key>` is at the clone's commit. Then the
+     clone directory is deleted, then its jj repo config directory, only
+     the one whose name is the clone's `.jj/repo/config-id`.
+  The fetches read the commits from refs under `refs/worktree-sh/` that the
+  script writes in the clone; jj does not import them.
 - `prune` reports members whose directory is gone, directories without a
   manifest, workspaces under `worktree/` that no manifest lists, and
   Git worktree metadata pointing to missing directories under `worktree/`;
@@ -198,8 +243,11 @@ reconciles them.
   directory and ignores workspaces and worktrees outside `worktree/`.
 - Invariants: files change only under `worktree/<key>/`, repository
   metadata, the jj repo config directory of a clone member, and
-  `ticket/*/worktree-<key>.json` for `--archive`; the only bookmark touched
-  is `<key>`; network access is fetches and read-only `gh`;
+  `ticket/*/worktree-<key>.json` for `--archive`; the only bookmarks touched
+  are `<key>` and, for a forced removal of a clone member, `<key>-wip`
+  (the removal of a clone member also runs `jj git import` in the
+  canonical checkout, which imports every Git ref change there);
+  network access is fetches and read-only `gh`;
   `add`, `drop`, `remove`, `bookmark`, and `prune --apply` hold `flock` on the
   set's lock before their checks (`create` right after creating the set).
 
@@ -320,7 +368,12 @@ stay clone members until their set is removed.
   `<branch>@<remote>` is copied as it is; the clone only checks that it
   resolves to a commit other than the root commit. `scripts/repo-init.sh`
   writes only `<branch>@upstream`.
-- `drop`, `remove`, and `prune` do not handle clone members yet.
+- `prune` does not handle clone members yet.
+- Removal of a clone member fetches back only `<key>` and, with `--force`,
+  the work in the history of the working copy. Other bookmarks, branches,
+  and commits in the clone, and the `git stash` of a Git-only clone, are
+  deleted with the clone. The fetch-back needs Git 2.43 or later
+  (`git show-ref --exists`).
 - Without `--adopt`, the check for an existing `<key>` on `origin` uses the
   refs of the canonical checkout from its last fetch of `origin`, for a
   clone member as for a linked member.

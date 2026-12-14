@@ -384,8 +384,8 @@ check "remove poc-beta" test "$(rc_of wt remove poc-beta --delete-bookmarks)" = 
 check "only default workspaces left" test "$(jjq foo workspace list -T 'name ++ "\n"')" = default
 
 # --- clone members -------------------------------------------------------------
-# After the final state: drop, remove, and prune cannot remove clone members
-# yet, so these sets stay until the temporary directory is deleted.
+# After the final state; the section "clone member removal" removes these
+# sets.
 cjq() { local d=$1; shift; jj --no-pager --color=never -R "$d" --ignore-working-copy "$@" 2>/dev/null; }
 LM="$W/repo/longhorn-manager"
 cfg_dirs() { find "$XDG_CONFIG_HOME/jj/repos" -mindepth 1 -maxdepth 1 -type d | wc -l; }
@@ -435,13 +435,6 @@ git -C "$C" push -q upstream 140-cl:refs/heads/clone-merged
 jj --no-pager -R "$C" git fetch --remote upstream >/dev/null 2>&1
 check "clone merge into upstream detected" test "$(st 140-cl longhorn-manager .merged)" = upstream
 
-remove_out=$(wt remove 140-cl --force 2>&1) && remove_rc=0 || remove_rc=$?
-check "remove refuses a set with a clone member" test "$remove_rc" = 1
-check "remove refusal names the missing support" grep -q 'longhorn-manager: clone member; this version cannot remove a clone member' <<<"$remove_out"
-check "drop refuses a clone member" test "$(rc_of wt drop 140-cl longhorn-manager --force)" = 1
-check "drop refuses a linked member of a set with a clone" test "$(rc_of wt drop 140-cl foo --force)" = 1
-check "refused removal keeps the clone" test -d "$C/.git"
-check "refused removal keeps the linked member" test "$(rc_of jjq foo workspace root --name 140-cl)" = 0
 prune_out=$(wt prune --apply 2>&1)
 check "prune names the missing support" grep -q '140-cl: has clone members (longhorn-manager); prune does not support clone members' <<<"$prune_out"
 check "prune keeps the clone member" test "$(manifest 140-cl '.repos | keys | join(",")')" = foo,longhorn-manager
@@ -599,5 +592,274 @@ check "clone has the URL that Git uses" test "$(git -C "$W/worktree/156-io/cli" 
 git -C "$W/repo/cli" remote set-url upstream "$TEMP/up-cli.git"
 git config --global --unset url."$TEMP/".insteadOf
 
+# --- clone member removal -------------------------------------------------------
+lm_bm() { jjq longhorn-manager log --no-graph -r "bookmarks(exact:\"$1\")" -T 'commit_id ++ "\n"'; }
+cfg_of() { dirname "$(jj --no-pager -R "$1" --ignore-working-copy config path --repo 2>/dev/null)"; }
+clone_commit() { # dir file message: commit a file in a jj clone member
+  echo "$2" >"$1/$2"
+  jj --no-pager -R "$1" commit -m "$3" >/dev/null 2>&1
+}
+
+# Guards, then a removal after a push.
+check "create 160-rm" test "$(rc_of wt create 160-rm foo longhorn-manager)" = 0
+RM="$W/worktree/160-rm/longhorn-manager"
+clone_commit "$RM" rm.txt "feat: rm work"
+wt bookmark 160-rm >/dev/null 2>&1
+rm_out=$(wt remove 160-rm 2>&1) && rm_rc=0 || rm_rc=$?
+check "remove refuses unpublished clone work" test "$rm_rc" = 1
+check "refusal names the clone member" grep -q 'longhorn-manager: uncommitted=no unpublished=1' <<<"$rm_out"
+check "refused clone removal keeps the clone" test -d "$RM/.git"
+check "refused clone removal keeps the linked member" test "$(rc_of jjq foo workspace root --name 160-rm)" = 0
+echo dirty >"$RM/dirty.txt"
+check "remove refuses uncommitted clone work" grep -q 'longhorn-manager: uncommitted=yes' <<<"$(wt remove 160-rm 2>&1)"
+rm "$RM/dirty.txt"
+jj --no-pager -R "$RM" git push --remote origin --bookmark 160-rm >/dev/null 2>&1
+rm_commit=$(cjq "$RM" log --no-graph -r 'bookmarks(exact:"160-rm")' -T commit_id)
+rm_cfg=$(cfg_of "$RM")
+check "clone has a jj config directory" test -d "$rm_cfg"
+dry_rm=$(wt remove 160-rm -n 2>&1) && dry_rc=0 || dry_rc=$?
+check "dry-run clone remove" test "$dry_rc" = 0
+check "dry-run shows the fetch-back" grep -q "DRY-RUN.*fetch --quiet --no-tags $RM refs/worktree-sh/key:refs/heads/160-rm" <<<"$dry_rm"
+check "dry-run keeps the clone" test -d "$RM/.git"
+check "dry-run fetches nothing back" test -z "$(lm_bm 160-rm)"
+check "dry-run makes no Git branch" test "$(rc_of git -C "$LM" show-ref --exists refs/heads/160-rm)" = 2
+check "dry-run writes no fetch-back ref" test -z "$(git -C "$RM" for-each-ref refs/worktree-sh/)"
+check "remove after push" test "$(rc_of wt remove 160-rm --delete-bookmarks)" = 0
+check "removed clone directory gone" test ! -e "$RM"
+check "removed set gone" test ! -e "$W/worktree/160-rm"
+check "branch fetched back into canonical" test "$(lm_bm 160-rm)" = "$rm_commit"
+check "clone jj config directory deleted" test ! -e "$rm_cfg"
+check "canonical jj config directory kept" test -f "$(jj --no-pager -R "$LM" --ignore-working-copy config path --repo)"
+jjq longhorn-manager bookmark forget 160-rm >/dev/null
+
+# --delete-bookmarks forgets a fetched-back branch at its base.
+check "create 161-db" test "$(rc_of wt create 161-db longhorn-manager)" = 0
+check "remove at base with --delete-bookmarks" test "$(rc_of wt remove 161-db --delete-bookmarks)" = 0
+check "fetched-back branch at base forgotten" test -z "$(jjq longhorn-manager bookmark list 161-db)"
+check "create 161-kb" test "$(rc_of wt create 161-kb longhorn-manager)" = 0
+check "remove at base without --delete-bookmarks" test "$(rc_of wt remove 161-kb)" = 0
+check "fetched-back branch at base kept" test "$(lm_bm 161-kb)" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+jjq longhorn-manager bookmark forget 161-kb >/dev/null
+
+# --force keeps uncommitted work as <key>-wip.
+check "create 162-fw" test "$(rc_of wt create 162-fw longhorn-manager)" = 0
+FW="$W/worktree/162-fw/longhorn-manager"
+clone_commit "$FW" fw.txt "feat: fw work"
+wt bookmark 162-fw >/dev/null 2>&1
+echo wip >"$FW/wip.txt"
+check "dirty clone refused" test "$(rc_of wt remove 162-fw)" = 1
+jjq longhorn-manager bookmark create 162-fw-wip -r 'master@upstream' >/dev/null
+check "existing other wip branch refused" test "$(rc_of wt remove 162-fw --force)" = 1
+check "refused wip keeps the clone" test -d "$FW/.git"
+check "refused wip keeps the other branch" test "$(lm_bm 162-fw-wip)" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+jjq longhorn-manager bookmark forget 162-fw-wip >/dev/null
+fw_out=$(wt remove 162-fw --force 2>&1) && fw_rc=0 || fw_rc=$?
+check "forced clone remove" test "$fw_rc" = 0
+check "forced remove prints the wip branch" grep -q 'saved as branch 162-fw-wip in repo/longhorn-manager' <<<"$fw_out"
+check "wip branch holds the uncommitted work" test "$(git -C "$LM" show 162-fw-wip:wip.txt)" = wip
+check "wip branch is a jj bookmark" test -n "$(jjq longhorn-manager bookmark list 162-fw-wip)"
+check "forced remove fetched the branch back" test "$(git -C "$LM" show 162-fw:fw.txt)" = fw.txt
+check "forced clone directory gone" test ! -e "$FW"
+jjq longhorn-manager bookmark forget 162-fw 162-fw-wip >/dev/null
+check "create 162-lg" test "$(rc_of wt create 162-lg longhorn-manager)" = 0
+clone_commit "$W/worktree/162-lg/longhorn-manager" lg.txt "feat: lag work"
+check "forced remove with lag" test "$(rc_of wt remove 162-lg --force)" = 0
+check "lag commit kept as wip branch" test "$(git -C "$LM" show 162-lg-wip:lg.txt)" = lg.txt
+check "branch at base fetched back with lag" test "$(lm_bm 162-lg)" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+jjq longhorn-manager bookmark forget 162-lg 162-lg-wip >/dev/null
+
+# A divergent <key> in the canonical checkout keeps the clone, also with
+# --force; drop and remove stop for that member only.
+check "create 163-dv" test "$(rc_of wt create 163-dv foo bar longhorn-manager)" = 0
+DV="$W/worktree/163-dv/longhorn-manager"
+clone_commit "$DV" dv.txt "feat: dv work"
+wt bookmark 163-dv >/dev/null 2>&1
+dv_clone=$(cjq "$DV" log --no-graph -r 'bookmarks(exact:"163-dv")' -T commit_id)
+dv_canon=$(git -C "$LM" commit-tree -p upstream/master -m "feat: other dv" 'upstream/master^{tree}')
+git -C "$LM" branch -q 163-dv "$dv_canon"
+jjq longhorn-manager git import >/dev/null
+echo dvwip >"$DV/dvwip.txt"
+dv_out=$(wt drop 163-dv foo longhorn-manager --force 2>&1) && dv_rc=0 || dv_rc=$?
+check "divergent drop refused" test "$dv_rc" = 1
+check "divergent drop drops the other member" test "$(manifest 163-dv '.repos | keys | join(",")')" = bar,longhorn-manager
+check "divergent drop keeps the clone" test -d "$DV/.git"
+check "divergence prints the canonical commit" grep -q "repo/longhorn-manager 163-dv: $dv_canon" <<<"$dv_out"
+check "divergence prints the clone commit" grep -q "worktree/163-dv/longhorn-manager 163-dv: $dv_clone" <<<"$dv_out"
+check "divergence prints how to resolve" grep -q "bookmark rename 163-dv 163-dv-old" <<<"$dv_out"
+check "divergence leaves the canonical branch" test "$(lm_bm 163-dv)" = "$dv_canon"
+check "divergence still saves the work" test "$(git -C "$LM" show 163-dv-wip:dvwip.txt)" = dvwip
+check "divergence saves the work as a jj bookmark" test -n "$(lm_bm 163-dv-wip)"
+check "divergent remove --force refused" test "$(rc_of wt remove 163-dv --force)" = 1
+check "divergent remove keeps the clone member" test "$(manifest 163-dv '.repos | keys | join(",")')" = longhorn-manager
+check "divergent remove keeps the clone" test -d "$DV/.git"
+jjq longhorn-manager bookmark rename 163-dv 163-dv-old >/dev/null
+check "remove after the rename" test "$(rc_of wt remove 163-dv --force)" = 0
+check "clone branch fetched back after the rename" test "$(lm_bm 163-dv)" = "$dv_clone"
+check "renamed branch kept" test "$(lm_bm 163-dv-old)" = "$dv_canon"
+jjq longhorn-manager bookmark forget 163-dv 163-dv-old 163-dv-wip >/dev/null
+
+# A canonical <key> ahead of the clone's branch is not an ancestor of it.
+check "create 163-ah" test "$(rc_of wt create 163-ah longhorn-manager)" = 0
+ah_canon=$(git -C "$LM" commit-tree -p upstream/master -m "feat: ahead" 'upstream/master^{tree}')
+git -C "$LM" branch -q 163-ah "$ah_canon"
+jjq longhorn-manager git import >/dev/null
+check "canonical branch ahead refused" test "$(rc_of wt remove 163-ah --force --delete-bookmarks)" = 1
+check "canonical branch ahead kept" test "$(lm_bm 163-ah)" = "$ah_canon"
+check "canonical branch ahead keeps the clone" test -d "$W/worktree/163-ah/longhorn-manager/.git"
+jjq longhorn-manager bookmark forget 163-ah >/dev/null
+check "remove 163-ah" test "$(rc_of wt remove 163-ah --delete-bookmarks)" = 0
+
+# A canonical Git branch that jj has not imported yet still counts.
+check "create 167-gi" test "$(rc_of wt create 167-gi longhorn-manager)" = 0
+gi_canon=$(git -C "$LM" commit-tree -p upstream/master -m "feat: git only" 'upstream/master^{tree}')
+git -C "$LM" branch -q 167-gi "$gi_canon"
+check "dry-run sees an unimported canonical branch" test "$(rc_of wt remove 167-gi -n --force)" = 1
+check "unimported canonical branch refused" test "$(rc_of wt remove 167-gi --force --delete-bookmarks)" = 1
+check "unimported canonical branch kept" test "$(git -C "$LM" rev-parse refs/heads/167-gi)" = "$gi_canon"
+jjq longhorn-manager bookmark forget 167-gi >/dev/null
+git -C "$LM" branch -q -D 167-gi 2>/dev/null || true
+check "remove 167-gi" test "$(rc_of wt remove 167-gi)" = 0
+
+# A clone without its branch, or with files that jj did not snapshot, stays.
+check "create 166-nb" test "$(rc_of wt create 166-nb longhorn-manager)" = 0
+NB="$W/worktree/166-nb/longhorn-manager"
+jj --no-pager -R "$NB" bookmark delete 166-nb >/dev/null 2>&1
+check "clone without its branch refused" test "$(rc_of wt remove 166-nb --force)" = 1
+check "clone without its branch kept" test -d "$NB/.git"
+jj --no-pager -R "$NB" bookmark create 166-nb -r @- >/dev/null 2>&1
+head -c 1100000 /dev/zero >"$NB/big.bin"
+nb_out=$(wt remove 166-nb --force 2>&1) && nb_rc=0 || nb_rc=$?
+check "clone with an untracked large file refused" test "$nb_rc" = 1
+check "refusal names the untracked file" grep -q 'big.bin' <<<"$nb_out"
+check "clone with an untracked file kept" test -f "$NB/big.bin"
+rm "$NB/big.bin"
+check "remove 166-nb" test "$(rc_of wt remove 166-nb --force)" = 0
+
+# A repository name from the manifest is checked before removal.
+check "create 168-bad" test "$(rc_of wt create 168-bad foo)" = 0
+m168="$W/worktree/168-bad/worktree.json"
+jq '.repos["../168-x"] = .repos.foo' "$m168" >"$m168.tmp" && mv "$m168.tmp" "$m168"
+check "invalid name in the manifest refused" test "$(rc_of wt remove 168-bad --force)" = 1
+jq 'del(.repos["../168-x"])' "$m168" >"$m168.tmp" && mv "$m168.tmp" "$m168"
+check "remove 168-bad" test "$(rc_of wt remove 168-bad)" = 0
+
+# drop of a clone member.
+check "create 164-dr" test "$(rc_of wt create 164-dr foo longhorn-manager)" = 0
+DR="$W/worktree/164-dr/longhorn-manager"
+clone_commit "$DR" dr.txt "feat: dr work"
+wt bookmark 164-dr >/dev/null 2>&1
+check "drop refuses unpublished clone work" test "$(rc_of wt drop 164-dr longhorn-manager)" = 1
+jj --no-pager -R "$DR" git push --remote origin --bookmark 164-dr >/dev/null 2>&1
+dr_commit=$(cjq "$DR" log --no-graph -r 'bookmarks(exact:"164-dr")' -T commit_id)
+check "drop a clone member" test "$(rc_of wt drop 164-dr longhorn-manager)" = 0
+check "drop keeps the linked member" test "$(manifest 164-dr '.repos | keys | join(",")')" = foo
+check "dropped clone gone" test ! -e "$DR"
+check "dropped clone branch fetched back" test "$(lm_bm 164-dr)" = "$dr_commit"
+check "remove 164-dr" test "$(rc_of wt remove 164-dr)" = 0
+jjq longhorn-manager bookmark forget 164-dr >/dev/null
+
+# The jj config directory goes only when its name is the clone's config ID.
+check "create 165-id" test "$(rc_of wt create 165-id longhorn-manager)" = 0
+ID="$W/worktree/165-id/longhorn-manager"
+id_cfg=$(cfg_of "$ID")
+printf 'aaaaaaaaaaaaaaaaaaaa' >"$ID/.jj/repo/config-id"
+check "remove a clone with another config ID" test "$(rc_of wt remove 165-id --delete-bookmarks)" = 0
+check "config directory of another ID kept" test -d "$id_cfg"
+check "config directory of the config ID deleted" test ! -e "$XDG_CONFIG_HOME/jj/repos/aaaaaaaaaaaaaaaaaaaa"
+rm -rf "$id_cfg"
+
+# --archive keeps the member kinds, also after a removal that kept a clone.
+check "create 110-cla" test "$(rc_of wt create 110-cla foo longhorn-manager)" = 0
+cla_canon=$(git -C "$LM" commit-tree -p upstream/master -m "feat: other cla" 'upstream/master^{tree}')
+git -C "$LM" branch -q 110-cla "$cla_canon"
+jjq longhorn-manager git import >/dev/null
+check "partial remove --archive" test "$(rc_of wt remove 110-cla --archive --delete-bookmarks)" = 1
+check "partial remove archives nothing yet" test ! -e "$W/ticket/lh-110-archive_me/worktree-110-cla.json"
+jjq longhorn-manager bookmark forget 110-cla >/dev/null
+check "add bar after a partial remove" test "$(rc_of wt add 110-cla bar)" = 0
+check "remove --archive with a clone" test "$(rc_of wt remove 110-cla --archive --delete-bookmarks)" = 0
+check "set with an archive copy gone" test ! -e "$W/worktree/110-cla"
+check "archive has the members before and after" test "$(jq -r '.repos | keys | join(",")' "$W/ticket/lh-110-archive_me/worktree-110-cla.json")" = bar,foo,longhorn-manager
+check "archived manifest has the kinds" test "$(jq -r '[.repos.foo.kind, .repos["longhorn-manager"].kind] | join(",")' "$W/ticket/lh-110-archive_me/worktree-110-cla.json")" = linked,clone
+
+# A Git-only clone member: its commits and its uncommitted work come back.
+git -C "$GC" config status.showUntrackedFiles no
+echo gwip >"$GC/gwip.txt"
+echo staged >"$GC/st.txt"
+git -C "$GC" add st.txt
+rm "$GC/st.txt"
+check "Git-only clone remove refused" test "$(rc_of wt remove 146-gc)" = 1
+gc_commit=$(git -C "$GC" rev-parse HEAD)
+check "Git-only clone forced remove" test "$(rc_of wt remove 146-gc --force)" = 0
+check "Git-only branch fetched back" test "$(git -C "$CLI" rev-parse refs/heads/146-gc)" = "$gc_commit"
+check "Git-only wip branch holds the work" test "$(git -C "$CLI" show 146-gc-wip:gwip.txt)" = gwip
+check "Git-only wip branch on the branch" test "$(git -C "$CLI" rev-parse 146-gc-wip^)" = "$gc_commit"
+check "Git-only wip branch keeps the index" test "$(git -C "$CLI" show 146-gc-wip^2:st.txt)" = staged
+check "Git-only clone gone" test ! -e "$GC"
+
+# Git-only clones: only an untracked file with status.showUntrackedFiles=no;
+# work that a commit cannot hold; the same work on a retry.
+check "create 169-un" test "$(rc_of wt create 169-un cli)" = 0
+UN="$W/worktree/169-un/cli"
+git -C "$UN" config status.showUntrackedFiles no
+echo un >"$UN/un.txt"
+check "untracked file in a clone refused" test "$(rc_of wt remove 169-un)" = 1
+git init -q "$UN/emb"
+commit_file "$UN/emb" e.txt e "init"
+emb_out=$(wt remove 169-un --force 2>&1) && emb_rc=0 || emb_rc=$?
+check "embedded repository refused with --force" test "$emb_rc" = 1
+check "refusal names the embedded repository" grep -q 'emb/' <<<"$emb_out"
+check "embedded repository kept" test -f "$UN/emb/e.txt"
+rm -rf "$UN/emb"
+git init -q "$UN/emb space"
+commit_file "$UN/emb space" e.txt e "init"
+check "embedded repository with a space refused" test "$(rc_of wt remove 169-un --force)" = 1
+check "embedded repository with a space kept" test -f "$UN/emb space/e.txt"
+rm -rf "$UN/emb space"
+git -C "$UN" update-index --assume-unchanged README
+check "assume-unchanged file refused with --force" test "$(rc_of wt remove 169-un --force)" = 1
+git -C "$UN" update-index --no-assume-unchanged README
+un_canon=$(git -C "$CLI" commit-tree -p upstream/master -m "feat: other un" 'upstream/master^{tree}')
+git -C "$CLI" branch -q 169-un "$un_canon"
+check "divergent Git-only clone refused" test "$(rc_of wt remove 169-un --force)" = 1
+un_wip=$(git -C "$CLI" rev-parse 169-un-wip)
+retry_out=$(wt remove 169-un --force 2>&1) || true
+check "retry keeps the same wip branch" test "$(git -C "$CLI" rev-parse 169-un-wip)" = "$un_wip"
+check "retry does not refuse the wip branch" test -z "$(grep 'exists in repo/cli already' <<<"$retry_out" || true)"
+git -C "$CLI" branch -q -D 169-un
+check "remove 169-un" test "$(rc_of wt remove 169-un --force)" = 0
+check "untracked file kept as wip" test "$(git -C "$CLI" show 169-un-wip:un.txt)" = un
+
+# A clone path that is a symbolic link is never deleted.
+check "create 171-sl" test "$(rc_of wt create 171-sl foo longhorn-manager)" = 0
+SL="$W/worktree/171-sl/longhorn-manager"
+mv "$SL" "$TEMP/sl-aside"
+ln -s "$TEMP/sl-aside" "$SL"
+check "symlinked clone refused with --force" test "$(rc_of wt remove 171-sl --force)" = 1
+check "symlink target kept" test -d "$TEMP/sl-aside/.git"
+check "symlinked clone keeps the linked member" test "$(rc_of jjq foo workspace root --name 171-sl)" = 0
+rm "$SL"
+ln -s "$TEMP/sl-missing" "$SL"
+check "dangling clone symlink refused with --force" test "$(rc_of wt remove 171-sl --force)" = 1
+check "dangling clone symlink keeps the manifest entry" test "$(manifest 171-sl '.repos | keys | join(",")')" = foo,longhorn-manager
+rm "$SL"
+mv "$TEMP/sl-aside" "$SL"
+check "remove 171-sl" test "$(rc_of wt remove 171-sl --force)" = 0
+
+# Cleanup: remove the sets that are left, then check that no jj repo config
+# directory of their clone members is left.
+left_cfgs=()
+for d in "$W"/worktree/*/*/.jj; do
+  if [ -d "${d%/.jj}/.git" ]; then left_cfgs+=("$(cfg_of "${d%/.jj}")"); fi
+done
+check "clones with a jj config are left" test "${#left_cfgs[@]}" -gt 0
+for k in $(wt list --json | jq -r '.[].key'); do
+  check "remove remaining set $k" test "$(rc_of wt remove "$k" --force)" = 0
+done
+check "no set left" test "$(wt list --json | jq length)" = 0
+cfg_left=0
+for d in "${left_cfgs[@]}"; do [ ! -e "$d" ] || cfg_left=$((cfg_left + 1)); done
+check "no jj config directory of a removed clone left" test "$cfg_left" = 0
+check "only default workspaces left after clones" test "$(jjq foo workspace list -T 'name ++ "\n"')" = default
 echo "passed=$PASSES failed=$FAILS"
 [ "$FAILS" -eq 0 ]

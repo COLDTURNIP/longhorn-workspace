@@ -44,7 +44,9 @@ directory, and its own jj repository when the repository uses jj (`vcs` in
   `jj rebase -b @ -o 'trunk()'` (`vcs=jj`), or `git rebase upstream/<trunk>`
   (`vcs=git`). In a `vcs=git` member, use Git only: jj there acts on the
   workspace-root repository.
-- `drop`, `remove`, and `prune` keep a set with a clone member for now.
+- `drop` and `remove` fetch the branch `<key>` of a clone member back into
+  `repo/<repo>` before they delete the clone; other branches and stashes in
+  the clone are deleted. `prune` keeps a set with a clone member for now.
 
 ## Finishing
 
