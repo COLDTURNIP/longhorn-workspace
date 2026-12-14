@@ -34,12 +34,18 @@ Updated: <UTC time>
 Last upstream check: <UTC time>
 Tracked: longhorn/longhorn#<issue> longhorn/<repository>#<pr> ...
 
+## Language (first rule)
 ## Code locations
 ## Current state
 ## Next steps
 ## Live documents
 ```
 
+- **Language (first rule)**: the reply language for the user in this story,
+  and that `hc` reports, subagent results, and English tool output do not
+  change it; files, tickets, commit messages, and agent prompts stay in
+  English. The session that creates `STATUS.md` asks the user for the
+  language when no file of the story records it.
 - **Code locations**: one line per repository the ticket changes: its
   checkout path (`repo/<name>` or `worktree/<key>/<name>`), bookmark or
   branch, base, and remote. List every repository, also one outside the

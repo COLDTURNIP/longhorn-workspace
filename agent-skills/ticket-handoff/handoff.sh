@@ -116,7 +116,7 @@ else
   prompt+="."
 fi
 if [ "$shared" -eq 1 ]; then
-  prompt+=" Another ticket runs at the same time and shares $folder/STATUS.md: edit only your own entries, with small targeted edits, and read the file again right before each edit; never rewrite it whole. The scoping session writes only to the Comments of ticket files."
+  prompt+=" Another ticket runs at the same time and shares $folder/STATUS.md: edit only your own entries, with small targeted edits, and read the file again right before each edit; never rewrite it whole. The scoping session writes only to the Comments of ticket files, and to the entry of a ticket that it accepts."
 else
   prompt+=" While you run, you own $folder/STATUS.md; the scoping session writes only to the Comments of ticket files."
 fi

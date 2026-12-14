@@ -70,7 +70,8 @@ agent to skip the code review; `--no-review` is the only switch.
 
 While the new session runs it owns `STATUS.md` (shares it, with
 `--shared-status`); this session writes only to ticket `## Comments` (rule
-in `ticket/AGENTS.md`).
+in `ticket/AGENTS.md`), and after a report to the `STATUS.md` entry of the
+ticket that it accepts (section 3).
 
 Done when the script prints `terminal=... agent=...` and `hc get <agent>`
 shows the status `working`. Then end the turn: the report arrives as a new
@@ -108,6 +109,12 @@ Tell the user what you verified yourself, what you took on the agent's
 word, and which choices it made beyond the ticket text. Write the acceptance
 into the ticket `## Comments`.
 
+When you accept a ticket, update its own entry in `STATUS.md`: the agent
+left it as "awaiting acceptance" or "not pushed". In the same line, state
+that the ticket is accepted and pushed, with the pushed heads. With
+`--shared-status`, change only that line, and read the file again right
+before the edit.
+
 A blocked agent waits for a decision. Ask the user, write the decision into
 the ticket Comments, then tell the agent: `hc send <agent> "<decision; see
 the ticket Comments>"`.
@@ -127,11 +134,14 @@ with this session unless they were started with `--outlive-parent`.
 
 1. Hand over only when no ticket agent is running, or when each running one
    was started with `--outlive-parent`.
-2. Write `ticket/<folder>/handoff-orchestrator.md`: read-first list,
-   repository heads, tickets running and their agents, what to hand off next
-   and in which order (the exact `handoff.sh` commands), approvals the user
-   gave (pushes, external triggers), and the rules carried over. Point to it
-   from `STATUS.md`.
+2. Write `ticket/<folder>/handoff-orchestrator.md`. Start it with the
+   section `## Language (first rule)`, copied from `STATUS.md`: the reply
+   language for the user in this story. When no file of the story records
+   the language, ask the user for it before you write the file. Then write
+   the read-first list, repository heads, tickets running and their agents,
+   what to hand off next and in which order (the exact `handoff.sh`
+   commands), approvals the user gave (pushes, external triggers), and the
+   rules carried over. Point to it from `STATUS.md`.
 3. Start the successor in its own tab, outside this session's lifetime:
 
    ```bash
