@@ -117,6 +117,16 @@ is a finding. Then check:
   what the code does is a claim. Check each claim against the diff; a false
   claim is a finding.
 
+## Race windows
+
+- A finding about a race (a writer that runs between two steps of the
+  change) names the window as a class: the two steps, and every object and
+  every point in time that a writer can reach in it, for example each file
+  of a chain, before the open, during the open, and before the baseline.
+  Report the whole class in one finding, so that the fix closes all of it
+  in one round. A finding that names one object of a wider window is
+  incomplete.
+
 ## Design scope
 
 The Spec axis and a design-document review apply this section.

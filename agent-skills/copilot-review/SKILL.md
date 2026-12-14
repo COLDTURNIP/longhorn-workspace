@@ -23,15 +23,19 @@ Scripts (both print usage with no arguments):
 ## 1. Request and wait
 
 After each push, run `bash scripts/pr-copilot.sh request <repository>#<number>`,
-then start the wait in the background and continue other work:
+then block on the review of the new head:
 
 ```sh
-hc run --bg --rm --name copilot-<number> -- bash scripts/pr-copilot.sh wait <repository>#<number>
+bash scripts/pr-copilot.sh wait <repository>#<number> --timeout 2700
 ```
 
-Done when `hc wait copilot-<number>` returns and
-`bash scripts/pr-review-status.sh <repository>#<number>` shows the latest
-Copilot review on the current head.
+To do other work while Copilot reviews, run the same command with
+`hc run --bg --name copilot-<number> -- ...` and come back to it; the
+return of `hc wait` alone is not a result.
+
+Done when `bash scripts/pr-review-status.sh <repository>#<number>` shows
+the latest Copilot review on the current head. Until then, the loop is
+still running: do not end the turn or report the pull request as done.
 
 ## 2. Check every finding
 
@@ -71,6 +75,12 @@ Then put each finding in one class:
 - **C - design question.** The fix changes behavior that a user decision,
   the LEP, or another pull request owns, or the claim is valid only in part.
 
+Name the class of the finding as the Human review round does (a section of
+`docs/agents/review-standards.md`, or one new sentence). For a race window,
+the class is the window: the reviewer lists every object and every point in
+time that the same window reaches, in this pull request, and the fix closes
+all of them in one round.
+
 Done when every open Copilot thread has a class and every class A thread is
 answered and resolved.
 
@@ -91,7 +101,8 @@ Done when the user has answered every question of the round.
 
 For each decided fix, add a child commit on the pull request bookmark (a
 ticket when the change is not small); do not amend, so no force-push is
-needed. Record each new decision in the ticket `STATUS.md`, so that the
+needed. Record each new decision in the ticket `STATUS.md` with its scope
+(which files, objects, or cases it covers), so that the
 next round classifies a repeated claim as A. Propose a change of the pull
 request body when a decision changes its scope or non-goals (the body is
 where Copilot reads the scope). Review the new tree as `repo/AGENTS.md`

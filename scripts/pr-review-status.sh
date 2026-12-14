@@ -52,7 +52,7 @@ for arg in "$@"; do
         | if length > 0 then "body: empty sections: " + join("; ") else "body: no empty section" end ),
       ( [$pr.reviews.nodes[] | select(.author.login | test("(?i)copilot"))] | last
         | if . == null then "copilot: no review"
-          else "copilot: \(.submittedAt) on \(.commit.oid[0:8])\(if .commit.oid == $pr.headRefOid then " (current head)" else " (OLD head)" end): "
+          else "copilot: \(.submittedAt) on \(.commit.oid[0:8])\(if .commit.oid == $pr.headRefOid then " (current head)" else " (OLD head; PENDING: no Copilot review of head \($pr.headRefOid[0:8]) yet)" end): "
                + ((.body | gsub("<[^>]+>"; "") | split("\n") | map(select(test("[A-Za-z]"))) | .[0] // "") | gsub("^#+ *"; ""))
           end ),
       ( [$pr.reviews.nodes[] | select(.author.login | test("(?i)copilot") | not) | "\(.author.login):\(.state)"] | unique
