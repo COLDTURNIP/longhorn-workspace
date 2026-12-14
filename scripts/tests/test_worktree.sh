@@ -138,7 +138,7 @@ check "manifest version 2 with kind per member" test "$(manifest 100-alpha '[.ve
 check "create refuses existing set" test "$(rc_of wt create 100-alpha foo)" = 1
 check "add refuses existing member" test "$(rc_of wt add 100-alpha foo)" = 1
 
-check "unsupported repo refused" test "$(rc_of wt create 101-x foo longhorn-manager)" = 1
+check "set with an unknown repo refused" test "$(rc_of wt create 101-x foo nope)" = 1
 check "refusal creates nothing" test ! -e "$W/worktree/101-x"
 check "refusal leaves no workspace" test "$(rc_of jjq foo workspace root --name 101-x)" = 1
 check "unknown repo refused" test "$(rc_of wt create 101-y nope)" = 1
@@ -382,6 +382,222 @@ check "remaining sets" test "$(wt list --json | jq -r 'map(.key) | sort | join("
 check "remove 104-o" test "$(rc_of wt remove 104-o)" = 0
 check "remove poc-beta" test "$(rc_of wt remove poc-beta --delete-bookmarks)" = 0
 check "only default workspaces left" test "$(jjq foo workspace list -T 'name ++ "\n"')" = default
+
+# --- clone members -------------------------------------------------------------
+# After the final state: drop, remove, and prune cannot remove clone members
+# yet, so these sets stay until the temporary directory is deleted.
+cjq() { local d=$1; shift; jj --no-pager --color=never -R "$d" --ignore-working-copy "$@" 2>/dev/null; }
+LM="$W/repo/longhorn-manager"
+cfg_dirs() { find "$XDG_CONFIG_HOME/jj/repos" -mindepth 1 -maxdepth 1 -type d | wc -l; }
+git -C "$LM" config remote.upstream.gh-resolved base
+jjq longhorn-manager bookmark create lmlocal -r 'master@upstream' >/dev/null
+check "repos kind of unsupported repo" test "$(wt repos --json | jq -r '.[] | select(.repo == "longhorn-manager") | .kind')" = clone
+
+dirs_before=$(cfg_dirs)
+dry_out=$(wt create 140-cl foo longhorn-manager -n 2>&1) && dry_rc=0 || dry_rc=$?
+check "dry-run clone create" test "$dry_rc" = 0
+check "dry-run shows the clone steps" grep -q 'DRY-RUN.*git clone --quiet --local --no-checkout' <<<"$dry_out"
+check "dry-run shows the jj init" grep -q 'DRY-RUN.*jj .*git init --colocate' <<<"$dry_out"
+check "dry-run clone creates nothing" test ! -e "$W/worktree/140-cl"
+check "dry-run clone leaves no jj config" test "$(cfg_dirs)" = "$dirs_before"
+
+create_out=$(wt create 140-cl foo longhorn-manager 2>&1) && create_rc=0 || create_rc=$?
+check "create with a clone member" test "$create_rc" = 0
+check "warning names the clone member" grep -q 'WARN.*longhorn-manager: joins .140-cl. as a clone member' <<<"$create_out"
+check "manifest kind per member" test "$(manifest 140-cl '[.version, .repos.foo.kind, .repos["longhorn-manager"].kind, .repos["longhorn-manager"].vcs] | map(tostring) | join(",")')" = "2,linked,clone,jj"
+C="$W/worktree/140-cl/longhorn-manager"
+check "clone .git is a directory" test -d "$C/.git"
+check "clone has no alternates" test ! -e "$C/.git/objects/info/alternates"
+check "clone upstream URL" test "$(git -C "$C" remote get-url upstream)" = "$(git -C "$LM" remote get-url upstream)"
+check "clone origin URL" test "$(git -C "$C" remote get-url origin)" = "$(git -C "$LM" remote get-url origin)"
+check "clone has no copied refs" test -z "$(git -C "$C" for-each-ref --format='%(refname)' refs/remotes/origin/ refs/heads/lmlocal refs/heads/master)"
+check "clone gh-resolved copied" test "$(git -C "$C" config --get remote.upstream.gh-resolved)" = base
+check "clone jj config copied" test "$(cjq "$C" config list --repo git.fetch)" = "$(jjq longhorn-manager config list --repo git.fetch)"
+check "clone trunk() is the upstream trunk" test "$(cjq "$C" log --no-graph -r 'trunk()' -T commit_id)" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+check "clone bookmark at base commit" test "$(cjq "$C" log --no-graph -r 'bookmarks(exact:"140-cl")' -T commit_id)" = "$(manifest 140-cl '.repos["longhorn-manager"].base_commit')"
+check "clone base commit is upstream trunk" test "$(manifest 140-cl '.repos["longhorn-manager"].base_commit')" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+check "canonical has no clone bookmark" test -z "$(jjq longhorn-manager bookmark list 140-cl)"
+check "clone files checked out" test -f "$C/fix.txt"
+
+check "fresh clone status" test "$(st 140-cl longhorn-manager '[.kind, .commits, .lag, .uncommitted, .unpublished, .at_base, .merged, .bookmark, .error] | map(tostring) | join(",")')" = "clone,0,0,false,0,true,no,ok,null"
+check "clone status text kind" grep -q '^140-cl/longhorn-manager: kind=clone commits=0 ' <<<"$(wt status 140-cl 2>/dev/null)"
+check "list text clone kind" grep -q '[[:space:]]longhorn-manager\[clone\](trunk())' <<<"$(wt list 2>/dev/null)"
+echo clone >"$C/clone.txt"
+check "clone uncommitted detected" test "$(st 140-cl longhorn-manager .uncommitted)" = true
+jj --no-pager -R "$C" commit -m "feat: clone work" >/dev/null 2>&1
+check "clone commit: lag and unpublished" test "$(st 140-cl longhorn-manager '[.uncommitted, .commits, .lag, .unpublished] | map(tostring) | join(",")')" = "false,0,1,1"
+check "bookmark in clone member" test "$(rc_of wt bookmark 140-cl longhorn-manager)" = 0
+check "clone bookmark advances" test "$(st 140-cl longhorn-manager '[.commits, .lag, .at_base] | map(tostring) | join(",")')" = "1,0,false"
+check "clone branch on the work" test "$(cjq "$C" log --no-graph -r 'bookmarks(exact:"140-cl")' -T 'description.first_line()')" = "feat: clone work"
+jj --no-pager -R "$C" git push --remote origin --bookmark 140-cl >/dev/null 2>&1
+check "clone pushed: nothing unpublished" test "$(st 140-cl longhorn-manager .unpublished)" = 0
+git -C "$C" push -q upstream 140-cl:refs/heads/clone-merged
+jj --no-pager -R "$C" git fetch --remote upstream >/dev/null 2>&1
+check "clone merge into upstream detected" test "$(st 140-cl longhorn-manager .merged)" = upstream
+
+remove_out=$(wt remove 140-cl --force 2>&1) && remove_rc=0 || remove_rc=$?
+check "remove refuses a set with a clone member" test "$remove_rc" = 1
+check "remove refusal names the missing support" grep -q 'longhorn-manager: clone member; this version cannot remove a clone member' <<<"$remove_out"
+check "drop refuses a clone member" test "$(rc_of wt drop 140-cl longhorn-manager --force)" = 1
+check "drop refuses a linked member of a set with a clone" test "$(rc_of wt drop 140-cl foo --force)" = 1
+check "refused removal keeps the clone" test -d "$C/.git"
+check "refused removal keeps the linked member" test "$(rc_of jjq foo workspace root --name 140-cl)" = 0
+prune_out=$(wt prune --apply 2>&1)
+check "prune names the missing support" grep -q '140-cl: has clone members (longhorn-manager); prune does not support clone members' <<<"$prune_out"
+check "prune keeps the clone member" test "$(manifest 140-cl '.repos | keys | join(",")')" = foo,longhorn-manager
+
+# Branch checks and --adopt.
+jjq longhorn-manager bookmark create 141-cx -r 'master@upstream' >/dev/null
+check "clone refuses an existing local branch" test "$(rc_of wt create 141-cx longhorn-manager)" = 1
+check "adopt local branch into a clone" test "$(rc_of wt create 141-cx longhorn-manager --adopt)" = 0
+check "adopted clone on the branch" test "$(cjq "$W/worktree/141-cx/longhorn-manager" log --no-graph -r 'bookmarks(exact:"141-cx")' -T commit_id)" = "$(git -C "$LM" rev-parse refs/heads/141-cx)"
+seed="$TEMP/seed-longhorn-manager"
+git -C "$seed" checkout -q -b 142-co
+commit_file "$seed" co.txt co "feat: pushed earlier"
+git -C "$seed" push -q "$TEMP/fork-longhorn-manager.git" 142-co
+git -C "$seed" checkout -q master
+jjq longhorn-manager git fetch --remote origin >/dev/null
+check "clone refuses a branch on origin" test "$(rc_of wt create 142-co longhorn-manager)" = 1
+check "adopt origin branch into a clone" test "$(rc_of wt create 142-co longhorn-manager --adopt)" = 0
+CO="$W/worktree/142-co/longhorn-manager"
+check "clone tracks origin branch" grep -q '@origin' <<<"$(cjq "$CO" bookmark list --tracked 142-co)"
+check "adopted clone status" test "$(st 142-co longhorn-manager '[.commits, .unpublished, .uncommitted] | map(tostring) | join(",")')" = "1,0,false"
+git -C "$seed" checkout -q -b 152-bh
+commit_file "$seed" bh.txt bh "feat: bh on origin"
+git -C "$seed" push -q "$TEMP/fork-longhorn-manager.git" 152-bh
+git -C "$seed" checkout -q master
+jjq longhorn-manager git fetch --remote origin >/dev/null
+jjq longhorn-manager bookmark set 152-bh -r 'master@upstream' --allow-backwards >/dev/null 2>&1
+check "adopt a local branch behind origin" test "$(rc_of wt create 152-bh longhorn-manager --adopt)" = 0
+check "adopted clone keeps the local position" test "$(cjq "$W/worktree/152-bh/longhorn-manager" log --no-graph -r 'bookmarks(exact:"152-bh")' -T commit_id)" = "$(git -C "$LM" rev-parse refs/heads/152-bh)"
+git -C "$seed" checkout -q -b 155-nt
+commit_file "$seed" nt.txt nt "feat: nt on origin"
+git -C "$seed" push -q "$TEMP/fork-longhorn-manager.git" 155-nt
+git -C "$seed" checkout -q master
+jjq longhorn-manager git fetch --remote origin >/dev/null
+jjq longhorn-manager bookmark set 155-nt -r 'master@upstream' --allow-backwards >/dev/null 2>&1
+jjq longhorn-manager config unset --repo remotes.origin.auto-track-bookmarks
+check "adopt behind origin without auto-track" test "$(rc_of wt create 155-nt longhorn-manager --adopt)" = 0
+jjq longhorn-manager config set --repo remotes.origin.auto-track-bookmarks '"*"'
+check "adopted clone keeps the local position without auto-track" test "$(cjq "$W/worktree/155-nt/longhorn-manager" log --no-graph -r 'bookmarks(exact:"155-nt")' -T commit_id)" = "$(git -C "$LM" rev-parse refs/heads/155-nt)"
+check "adopted clone tracks origin without auto-track" grep -q '@origin' <<<"$(cjq "$W/worktree/155-nt/longhorn-manager" bookmark list --tracked 155-nt)"
+git -C "$LM" branch -q 153-gb master
+check "clone refuses a Git branch that jj has not imported" test "$(rc_of wt create 153-gb longhorn-manager)" = 1
+
+# add, and a failure in the middle of the clone.
+check "create 143-add" test "$(rc_of wt create 143-add foo)" = 0
+check "add a clone member" test "$(rc_of wt add 143-add longhorn-manager)" = 0
+check "added member is a clone" test "$(manifest 143-add '[.repos.foo.kind, .repos["longhorn-manager"].kind] | join(",")')" = linked,clone
+check "added clone .git is a directory" test -d "$W/worktree/143-add/longhorn-manager/.git"
+dirs_before=$(cfg_dirs)
+check "clone base missing in the clone fails" test "$(rc_of wt create 144-fail foo longhorn-manager --base longhorn-manager=lmlocal)" != 0
+check "failed clone leaves no directory" test ! -e "$W/worktree/144-fail/longhorn-manager"
+check "failed clone leaves no jj config" test "$(cfg_dirs)" = "$dirs_before"
+check "failed clone: manifest lists existing members" test "$(manifest 144-fail '.repos | keys | join(",")')" = foo
+rm -rf "$W/worktree/143-add/foo"
+wt prune --apply >/dev/null 2>&1
+check "prune keeps every member of a set with a clone" test "$(manifest 143-add '.repos | keys | join(",")')" = foo,longhorn-manager
+check "prune keeps the Git worktree entry of that set" test "$(git -C "$W/repo/foo" worktree list --porcelain | grep -c "worktree/143-add/foo")" = 1
+
+# Remotes: push URLs, and a canonical trunk() alias on another remote.
+git -C "$LM" config remote.origin.pushurl "$TEMP/push-longhorn-manager.git"
+check "create 149-pu" test "$(rc_of wt create 149-pu longhorn-manager)" = 0
+git -C "$LM" config --unset remote.origin.pushurl
+check "clone push URL copied" test "$(git -C "$W/worktree/149-pu/longhorn-manager" remote get-url --push origin)" = "$TEMP/push-longhorn-manager.git"
+check "create logs no remote URL" test -z "$(wt create 149-pv longhorn-manager -n 2>&1 | grep "$TEMP/fork-longhorn-manager.git" || true)"
+jjq longhorn-manager config set --repo 'revset-aliases."trunk()"' 'master@origin'
+check "create 148-al" test "$(rc_of wt create 148-al longhorn-manager)" = 0
+jjq longhorn-manager config set --repo 'revset-aliases."trunk()"' 'master@upstream'
+check "clone trunk() on upstream" test "$(cjq "$W/worktree/148-al/longhorn-manager" config list --repo 'revset-aliases."trunk()"')" = 'revset-aliases."trunk()" = "master@upstream"'
+check "clone base on upstream trunk" test "$(manifest 148-al '.repos["longhorn-manager"].base_commit')" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+lm_cfg=$(jj --no-pager -R "$LM" --ignore-working-copy config path --repo)
+cp "$lm_cfg" "$TEMP/lm-config.bak"
+printf '[revset-aliases]\n"trunk()" = '"'"'master@origin'"'"'\n' >"$lm_cfg"
+check "create with a single-quoted alias" test "$(rc_of wt create 148-sq longhorn-manager)" = 0
+check "single-quoted alias moved to upstream" test "$(cjq "$W/worktree/148-sq/longhorn-manager" config list --repo 'revset-aliases."trunk()"' -T 'value.as_string()')" = master@upstream
+printf '[revset-aliases]\n"trunk()" = "latest(master@origin)"\n' >"$lm_cfg"
+check "create with an unresolved complex alias" test "$(rc_of wt create 148-cx longhorn-manager --base master@upstream)" = 0
+check "unresolved complex alias replaced" test "$(cjq "$W/worktree/148-cx/longhorn-manager" log --no-graph -r 'trunk()' -T commit_id)" = "$(git -C "$TEMP/up-longhorn-manager.git" rev-parse master)"
+cp "$TEMP/lm-config.bak" "$lm_cfg"
+git -C "$LM" config --add remote.origin.url "$TEMP/backup-longhorn-manager.git"
+check "create 148-mu" test "$(rc_of wt create 148-mu longhorn-manager)" = 0
+git -C "$LM" config --unset remote.origin.url "$TEMP/backup-longhorn-manager.git"
+check "clone keeps every origin URL in order" test "$(git -C "$W/worktree/148-mu/longhorn-manager" config --get-all remote.origin.url | paste -sd ' ' -)" = "$TEMP/fork-longhorn-manager.git $TEMP/backup-longhorn-manager.git"
+
+# status: --remote reads the clone's upstream; a missing clone is an error.
+check "create poc-beta with a clone" test "$(rc_of wt create poc-beta longhorn-manager)" = 0
+PC="$W/worktree/poc-beta/longhorn-manager"
+echo pb >"$PC/pb.txt"
+jj --no-pager -R "$PC" commit -m "feat: pb" >/dev/null 2>&1
+wt bookmark poc-beta >/dev/null 2>&1
+git -C "$PC" remote set-url upstream https://github.com/longhorn/longhorn-manager.git
+check "clone merged PR via --remote" test "$(wt status poc-beta --remote --json | jq -r '.[0].merged')" = pr
+mv "$W/worktree/poc-beta/longhorn-manager" "$TEMP/pc-aside"
+check "missing clone is a status error" test "$(st poc-beta longhorn-manager '[.present, .bookmark, (.error != null)] | map(tostring) | join(",")')" = "false,unknown,true"
+mv "$TEMP/pc-aside" "$W/worktree/poc-beta/longhorn-manager"
+mv "$PC/.git" "$TEMP/pc-git-aside"
+check "clone without .git is a status error" test "$(st poc-beta longhorn-manager '[.bookmark, (.error != null)] | map(tostring) | join(",")')" = "unknown,true"
+mv "$TEMP/pc-git-aside" "$PC/.git"
+
+# A canonical checkout without a jj repo config file.
+lm_cfg=$(jj --no-pager -R "$LM" --ignore-working-copy config path --repo)
+mv "$lm_cfg" "$TEMP/lm-config.toml"
+check "clone without canonical jj config" test "$(rc_of wt create 145-nc longhorn-manager)" = 0
+mv "$TEMP/lm-config.toml" "$lm_cfg"
+NC="$W/worktree/145-nc/longhorn-manager"
+check "clone trunk() alias replaced" test "$(cjq "$NC" config list --repo 'revset-aliases."trunk()"')" = 'revset-aliases."trunk()" = "master@upstream"'
+check "clone without config: no git.fetch" test -z "$(cjq "$NC" config list --repo git.fetch)"
+
+# A Git-only clone member.
+make_upstream cli master
+git clone -q --origin upstream "$TEMP/up-cli.git" "$W/repo/cli"
+git -C "$W/repo/cli" remote add origin "$TEMP/fork-cli.git"
+check "create Git-only clone" test "$(rc_of wt create 146-gc cli)" = 0
+GC="$W/worktree/146-gc/cli"
+check "Git-only clone kind and vcs" test "$(manifest 146-gc '[.repos.cli.kind, .repos.cli.vcs] | join(",")')" = clone,git
+check "Git-only clone has no jj" test ! -e "$GC/.jj"
+check "Git-only clone on branch" test "$(git -C "$GC" symbolic-ref --short HEAD)" = 146-gc
+check "Git-only clone has no copied refs" test -z "$(git -C "$GC" for-each-ref --format='%(refname)' refs/remotes/origin/ refs/heads/master)"
+check "Git-only clone status" test "$(st 146-gc cli '[.kind, .commits, .uncommitted, .unpublished, .at_base] | map(tostring) | join(",")')" = "clone,0,false,0,true"
+commit_file "$GC" g.txt g "feat: git clone work"
+check "Git-only clone commits" test "$(st 146-gc cli '[.commits, .unpublished] | map(tostring) | join(",")')" = "1,1"
+CLI="$W/repo/cli"
+git -C "$CLI" branch -q 147-ga upstream/master
+git -C "$CLI" push -q origin 147-ga
+git -C "$CLI" push -q origin upstream/master:refs/heads/147-gb
+git -C "$CLI" fetch -q origin
+check "adopt Git-only local branch" test "$(rc_of wt create 147-ga cli --adopt)" = 0
+check "Git-only adopted branch tracks origin" test "$(git -C "$W/worktree/147-ga/cli" rev-parse --abbrev-ref '147-ga@{upstream}')" = origin/147-ga
+dry_gb=$(wt create 147-gb cli --adopt -n 2>&1)
+check "dry-run plans the origin checkout" grep -q "DRY-RUN.*checkout --quiet --track -b 147-gb origin/147-gb" <<<"$dry_gb"
+check "adopt Git-only origin branch" test "$(rc_of wt create 147-gb cli --adopt)" = 0
+check "Git-only origin branch tracked" test "$(git -C "$W/worktree/147-gb/cli" rev-parse --abbrev-ref '147-gb@{upstream}')" = origin/147-gb
+
+# A repository with Git alternates cannot be a clone member.
+make_upstream types master
+git clone -q --origin upstream "$TEMP/up-types.git" "$W/repo/types"
+echo "$TEMP/up-types.git/objects" >"$W/repo/types/.git/objects/info/alternates"
+check "alternates refused" test "$(rc_of wt create 150-alt types)" = 1
+check "alternates refusal creates nothing" test ! -e "$W/worktree/150-alt"
+
+# Nested member paths with a clone member; a relative remote URL.
+git init -q "$W/repo/cli/sub"
+commit_file "$W/repo/cli/sub" s.txt s "init"
+nested_out=$(wt create 151-n cli cli/sub 2>&1) && nested_rc=0 || nested_rc=$?
+check "nested clone member refused" test "$nested_rc" = 1
+check "nested refusal names the clone" grep -q 'a clone member cannot hold or sit inside another member' <<<"$nested_out"
+check "nested refusal creates nothing" test ! -e "$W/worktree/151-n"
+rm -rf "$W/repo/cli/sub"
+git -C "$W/repo/cli" remote set-url upstream ../../../up-cli.git
+check "create with a relative upstream URL" test "$(rc_of wt create 154-rel cli)" = 0
+check "relative URL made absolute" test "$(git -C "$W/worktree/154-rel/cli" remote get-url upstream)" = "$TEMP/up-cli.git"
+git -C "$W/repo/cli" remote set-url upstream "$TEMP/up-cli.git"
+git config --global url."$TEMP/".insteadOf gh/
+git -C "$W/repo/cli" remote set-url upstream gh/up-cli.git
+check "create with an insteadOf upstream URL" test "$(rc_of wt create 156-io cli)" = 0
+check "clone has the URL that Git uses" test "$(git -C "$W/worktree/156-io/cli" remote get-url upstream)" = "$TEMP/up-cli.git"
+git -C "$W/repo/cli" remote set-url upstream "$TEMP/up-cli.git"
+git config --global --unset url."$TEMP/".insteadOf
 
 echo "passed=$PASSES failed=$FAILS"
 [ "$FAILS" -eq 0 ]

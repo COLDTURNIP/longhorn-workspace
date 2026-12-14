@@ -4,7 +4,9 @@ This file applies to everything under `worktree/`. Each `worktree/<key>/`
 is a worktree set: one member per repository, all on the branch `<key>`.
 Its `worktree.json` records the `kind` of each member. A `linked` member is
 a Git worktree of `repo/<repo>`, and a jj workspace when the repository uses
-jj. Create, inspect, and remove sets with
+jj. A `clone` member is a local clone of `repo/<repo>` with its own `.git`
+directory, and its own jj repository when the repository uses jj (`vcs` in
+`status --json` and in `worktree.json`). Create, inspect, and remove sets with
 `skill://worktree-set` and `scripts/worktree.sh`.
 
 ## Working in a member
@@ -26,7 +28,23 @@ jj. Create, inspect, and remove sets with
   `python3 agent-skills/go-import-check/scripts/check.py worktree/<key>/<repo>`.
 - The sync-crd-helm and interaction-mapper skill scripts always read or
   write `repo/longhorn-manager`, `repo/longhorn`, and `repo/types`. From a
-  worktree set they act on the canonical checkouts, not the member.
+  worktree set they act on the canonical checkouts, not the member. These
+  repositories are often clone members: do not trust the result of these
+  scripts for the member.
+
+## Clone members
+
+- Recognize a clone member: `kind=clone` in `status`, or its `.git` is a
+  directory (the `.git` of a linked member is a file).
+- A clone member fetches by itself. A fetch in `repo/<repo>` does not reach
+  it, and a query in `repo/<repo>` does not see its commits or bookmarks.
+  Fetch inside the member: `jj git fetch --remote upstream --remote origin`
+  (`vcs=jj`), or `git fetch upstream` and `git fetch origin` (`vcs=git`).
+- Rebase a clone member by hand, inside it, after a fetch:
+  `jj rebase -b @ -o 'trunk()'` (`vcs=jj`), or `git rebase upstream/<trunk>`
+  (`vcs=git`). In a `vcs=git` member, use Git only: jj there acts on the
+  workspace-root repository.
+- `drop`, `remove`, and `prune` keep a set with a clone member for now.
 
 ## Finishing
 

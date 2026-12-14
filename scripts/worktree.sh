@@ -2,7 +2,8 @@
 # Manage worktree sets: one directory worktree/<key>/ per ticket or POC, holding
 # one member per repository, all on branch <key>. A linked member is a Git
 # worktree of the canonical checkout repo/<name>, and a jj workspace when the
-# repository uses jj.
+# repository uses jj. A clone member is a local clone of repo/<name> with its
+# own .git directory, for the repositories in UNSUPPORTED.
 
 set -euo pipefail
 
@@ -43,8 +44,9 @@ FIX_COMMIT_REF=longhorn/longhorn-14427
 JJ=(jj --color=never --no-pager)
 
 # Repositories whose Makefile builds fail or pass silently from a worktree
-# (longhorn/longhorn#14427). Remove an entry once its fix is merged upstream
-# and verified from a worktree.
+# (longhorn/longhorn#14427). create and add make a clone member for them.
+# Remove an entry once its fix is merged upstream and verified from a
+# worktree; existing clone members stay clone members.
 declare -A UNSUPPORTED=(
   [longhorn-manager]="make build/ci abort in scripts/version; make validate falsely reports stale crds.yaml"
   [longhorn-engine]="make build/ci abort in scripts/version; make sync-grpc-py passes silently"
@@ -63,7 +65,10 @@ Usage: $SCRIPT_NAME <subcommand> [args]
 Manage worktree sets under worktree/<key>/. Every member repository is on the
 branch <key>. The manifest records the kind of each member: a linked member
 is a Git worktree of repo/<repo>, and a jj workspace named <key> when the
-repository uses jj.
+repository uses jj. A repository that 'repos' marks unsupported joins as a
+clone member: a local clone of repo/<repo> (hardlinked objects, no
+alternates) with its own .git directory, its own remotes, and its own
+fetches. Rebase a clone member by hand, inside it.
 
 Keys:
   <issue>-<slug>      ticket-bound, e.g. 12345-key-title (longhorn/longhorn issue)
@@ -80,9 +85,11 @@ Subcommands:
   add <key> <repo>... [create options]
         Add member repositories to an existing set.
   drop <key> <repo>... [--force] [--delete-bookmarks] [-n|--dry-run]
-        Remove member repositories from a set.
+        Remove member repositories from a set. Refuses a set with a clone
+        member (not supported yet).
   remove <key> [--force] [--delete-bookmarks] [--archive] [-n|--dry-run]
-        Remove the whole set.
+        Remove the whole set. Refuses a set with a clone member (not
+        supported yet).
   list [--json]
         List sets with their members, kinds, and bases.
   status [<key>] [--remote] [--json]
@@ -94,18 +101,29 @@ Subcommands:
         Print the absolute path of the set or of one member.
   prune [--apply]
         Report (and with --apply fix) drift between manifests, jj workspaces,
-        and Git worktrees.
+        and Git worktrees. A set with a clone member is reported and kept
+        as it is (not supported yet).
   repos [--json]
         List repositories with worktree support status and the member kind
         that create would select.
 
 Create options:
   --base <revset>          base for every member (default: trunk(), or the
-                           release branch from a -v<M>.<m>.x key suffix)
+                           release branch from a -v<M>.<m>.x key suffix); for
+                           a clone member it must resolve in the clone too
   --base <repo>=<revset>   base for one member (repeatable)
   --adopt                  start from an existing <key> branch (local or on
                            origin) instead of creating it
   -n, --dry-run            print planned actions only
+
+A clone member is made in this order: 'git clone --local --no-checkout'; the
+branches and the remote origin that the clone copied are deleted; the remotes
+upstream and origin (URLs and push URLs) and remote.upstream.gh-resolved of
+repo/<repo>; for jj, 'jj git init --colocate', the jj repo config file of
+repo/<repo>, and trunk() on the trunk branch of repo/<repo> at upstream;
+a fetch of upstream (and origin with --adopt) in the clone; then the base and
+the <key> branch. A failure deletes the clone and its jj repo config
+directory. A repository that uses Git alternates cannot be a clone member.
 
 Remove options:
   --force                  remove even with uncommitted or unpublished work;
@@ -258,9 +276,10 @@ repo_vcs() {
   if [ -d "$(repo_dir "$1")/.jj" ]; then printf 'jj\n'; else printf 'git\n'; fi
 }
 
+# upstream_slug <dir>: the GitHub owner/name of the upstream remote of <dir>.
 upstream_slug() {
   local url
-  url=$(git -C "$(repo_dir "$1")" remote get-url upstream 2>/dev/null) || return 1
+  url=$(git -C "$1" remote get-url upstream 2>/dev/null) || return 1
   if [[ $url =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
     printf '%s\n' "${BASH_REMATCH[1]%.git}"
   else
@@ -342,14 +361,24 @@ manifest_get() {
 }
 
 # Member kinds. linked: a Git worktree of repo/<name>, a jj workspace when the
-# repository uses jj. Only a version 1 member has no kind field.
+# repository uses jj. clone: a local clone of repo/<name> with its own .git
+# directory and, for jj, its own jj repository with the workspace 'default'.
+# Only a version 1 member has no kind field.
 member_kind() {
   jq -r --arg r "$2" '.repos[$r] | if has("kind") then .kind | tostring else "linked" end' \
     "$(manifest_path "$1")"
 }
 
-# The kind that create and add give to a new member of a repository.
-select_kind() { printf 'linked\n'; }
+# The clone members of set <key>, one per line.
+set_clone_members() {
+  jq -r '.repos | to_entries[] | select(.value.kind == "clone") | .key' "$(manifest_path "$1")"
+}
+
+# The kind that create and add give to a new member of a repository: clone
+# for a repository in UNSUPPORTED, else linked.
+select_kind() {
+  if [ -n "${UNSUPPORTED[$1]:-}" ]; then printf 'clone\n'; else printf 'linked\n'; fi
+}
 
 # The one place that selects where the state queries of a member run, from
 # its kind; returns 1 for a kind that this script cannot handle. Sets:
@@ -362,6 +391,7 @@ member_query_context() {
   Q_KIND=$(member_kind "$key" "$r")
   case "$Q_KIND" in
     linked) Q_REPO=$(repo_dir "$r"); Q_WC="\"$key\"@"; Q_WS_NAME=$key ;;
+    clone) Q_REPO=$(member_dir "$key" "$r"); Q_WC=@; Q_WS_NAME=default ;;
     *) return 1 ;;
   esac
 }
@@ -378,7 +408,7 @@ try_lock_set() {
 # Remove Git worktree metadata whose member directory under worktree/ is gone.
 # Unlike 'git worktree prune' this leaves entries outside worktree/ alone.
 prune_set_worktree_entries() {
-  local repo=$1 common meta target found=0
+  local repo=$1 common meta target found=0 k clones
   common=$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null) || return 0
   case "$common" in /*) ;; *) common="$repo/$common" ;; esac
   for meta in "$common"/worktrees/*/; do
@@ -388,6 +418,13 @@ prune_set_worktree_entries() {
     case "$target" in /*) ;; *) target=$(realpath -m "${meta}$target") ;; esac
     case "$target" in "$ROOT/worktree/"*) ;; *) continue ;; esac
     [ ! -e "$target" ] || continue
+    # A set with a clone member stays as it is; fail closed.
+    k=${target#"$ROOT/worktree/"}
+    k=${k%%/*}
+    if [ -f "$(manifest_path "$k")" ]; then
+      clones=$(set_clone_members "$k" 2>/dev/null) || continue
+      [ -z "$clones" ] || continue
+    fi
     found=$((found + 1))
     run rm -rf -- "${meta%/}" || warn "unable to remove ${meta%/}"
   done
@@ -430,6 +467,275 @@ cmd_key() {
 
 # ---------------------------------------------------------------------------
 # create / add
+
+# A branch name that no key can be (keys are lowercase): HEAD of a new clone
+# points to it, unborn, until the member starts on its base.
+CLONE_UNBORN_BRANCH=WORKTREE_SH_UNBORN
+
+# clone_config_dir <dir>: print the jj repo config directory of the jj
+# repository <dir> ($XDG_CONFIG_HOME/jj/repos/<config-id>/), only when its
+# name is the config ID in <dir>/.jj/repo/config-id.
+clone_config_dir() {
+  local dir=$1 id path
+  [ -f "$dir/.jj/repo/config-id" ] || return 1
+  id=$(cat "$dir/.jj/repo/config-id") || return 1
+  [ -n "$id" ] || return 1
+  path=$("${JJ[@]}" -R "$dir" --ignore-working-copy config path --repo 2>/dev/null) || return 1
+  path=$(dirname "$path")
+  [ "$(basename "$path")" = "$id" ] || return 1
+  printf '%s\n' "$path"
+}
+
+# delete_clone <abs-dir>: delete a clone member directory and its jj repo
+# config directory.
+delete_clone() {
+  local dir=$1 cfg
+  if cfg=$(clone_config_dir "$dir"); then
+    run rm -rf -- "$cfg" || return 1
+  elif [ -d "$dir/.jj" ]; then
+    warn "unable to find the jj repo config directory of $dir; it stays under \$XDG_CONFIG_HOME/jj/repos/; show it to the user"
+  fi
+  run rm -rf -- "$dir"
+}
+
+# clone_failed <repo> <abs-dir> <key> <message>: undo a clone member that
+# was not completed, then stop.
+clone_failed() {
+  local r=$1 dir=$2 key=$3 msg=$4
+  delete_clone "$dir" || die "$r: $msg; unable to delete the partial clone $dir; delete it by hand"
+  die "$r: $msg; the partial clone is deleted; members created so far stay in $(manifest_path "$key")"
+}
+
+# Delete the local branches, their config, and the remote origin (the path
+# of the canonical checkout, with its remote-tracking refs) that
+# 'git clone --local' made, and leave HEAD unborn, so that jj starts on an
+# empty working copy.
+clone_drop_copied_refs() {
+  local dir=$1 ref
+  while IFS= read -r ref; do
+    git -C "$dir" config --local --remove-section "branch.${ref#refs/heads/}" 2>/dev/null || true
+    git -C "$dir" update-ref -d "$ref" || return 1
+  done < <(git -C "$dir" for-each-ref --format='%(refname)' refs/heads/)
+  git -C "$dir" remote remove origin || return 1
+  git -C "$dir" symbolic-ref HEAD "refs/heads/$CLONE_UNBORN_BRANCH"
+}
+
+# clone_url <canonical> <url>: <url>, with a relative path made relative to
+# the canonical checkout. A URL has a scheme or a colon before its first
+# slash (scp-like syntax), as Git reads it.
+clone_url() {
+  case "$2" in
+    /*|*://*) printf '%s\n' "$2" ;;
+    *)
+      if [[ ${2%%/*} == *:* ]]; then
+        printf '%s\n' "$2"
+      else
+        (cd "$1" && realpath -m -- "$2")
+      fi ;;
+  esac
+}
+
+# clone_copy_remote <canonical> <clone> <name>: add remote <name> to the
+# clone with the URLs that Git uses for the remote in the canonical checkout
+# (after insteadOf), in order, and its push URLs when it has some. The log
+# names the remote, not its URLs, which can hold credentials.
+clone_copy_remote() {
+  local repo=$1 dir=$2 name=$3 url
+  local -a urls=()
+  mapfile -t urls < <(git -C "$repo" remote get-url --all "$name" 2>/dev/null || true)
+  [ "${#urls[@]}" -gt 0 ] || return 0
+  if [ "$DRY_RUN" = true ]; then
+    info "[DRY-RUN] add remote $name to the clone with the URLs of remote $name of $repo"
+    return 0
+  fi
+  info "[EXEC] add remote $name to the clone with the URLs of remote $name of $repo"
+  git -C "$dir" remote add "$name" "$(clone_url "$repo" "${urls[0]}")" >&2 || return 1
+  for url in "${urls[@]:1}"; do
+    git -C "$dir" config --add "remote.$name.url" "$(clone_url "$repo" "$url")" || return 1
+  done
+  git -C "$repo" config --get "remote.$name.pushurl" >/dev/null || return 0
+  mapfile -t urls < <(git -C "$repo" remote get-url --push --all "$name")
+  for url in "${urls[@]}"; do
+    git -C "$dir" config --add "remote.$name.pushurl" "$(clone_url "$repo" "$url")" || return 1
+  done
+}
+
+# clone_trunk_plan <canonical>: what to do with the trunk() alias of a clone
+# of <canonical>. Prints 'set <alias>' (the trunk branch of the canonical
+# checkout, on upstream), 'keep' (the canonical alias is a revset that names
+# no single branch; the copied config holds it), or 'unset' (no trunk found).
+clone_trunk_plan() {
+  local repo=$1 value tref
+  value=$(jjq "$repo" config list --repo 'revset-aliases."trunk()"' -T 'value.as_string() ++ "\n"' 2>/dev/null) || value=''
+  if [ -n "$value" ]; then
+    if [[ $value =~ ^([A-Za-z0-9._/-]+)@[A-Za-z0-9._-]+$ ]]; then
+      printf 'set %s@upstream\n' "${BASH_REMATCH[1]}"
+    else
+      printf 'keep\n'
+    fi
+  elif tref=$(git_trunk_ref "$repo"); then
+    printf 'set %s@upstream\n' "${tref#upstream/}"
+  else
+    printf 'unset\n'
+  fi
+}
+
+# track_origin_bookmark <jj-repo> <key>: track <key>@origin.
+track_origin_bookmark() {
+  run "${JJ[@]}" -R "$1" bookmark track "$2" --remote=origin ||
+    run "${JJ[@]}" -R "$1" bookmark track "$2@origin"
+}
+
+# create_clone_member <key> <repo> <base> <start>
+# Make the clone member worktree/<key>/<repo>, in the order that the usage
+# text gives. <start>: 'base' (a new branch <key> on <base>), 'local'
+# (--adopt of the local branch <key> of the canonical checkout), or 'remote'
+# (--adopt of <key>@origin). Sets CLONE_BASE_COMMIT to the base commit in the
+# clone. A failure deletes the partial clone and its jj repo config
+# directory, and stops the script.
+create_clone_member() {
+  local key=$1 r=$2 base=$3 start=$4
+  local repo dest abs_repo dir vcs gh_resolved has_origin=false on_origin=false
+  local cfg dest_cfg plan commit='' gb rev tref
+  repo=$(repo_dir "$r")
+  dest=$(member_dir "$key" "$r")
+  abs_repo="$ROOT/$repo"
+  dir="$ROOT/$dest"
+  vcs=$(repo_vcs "$r")
+  CLONE_BASE_COMMIT=''
+  warn "$r: joins '$key' as a clone member, a local clone of $repo, because its builds fail in a linked member (${UNSUPPORTED[$r]:-}; $FIX_ISSUE_REF). The clone fetches by itself: fetch and rebase inside $dest."
+  git -C "$repo" config --get remote.upstream.url >/dev/null || die "$r: $repo has no upstream remote"
+  git -C "$repo" config --get remote.origin.url >/dev/null && has_origin=true
+  gh_resolved=$(git -C "$repo" config --get remote.upstream.gh-resolved 2>/dev/null) || gh_resolved=''
+
+  # Own the destination first, so that a cleanup never deletes a directory
+  # that another writer made.
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -- "$dir" || die "$r: unable to create $dir; nothing was cloned"
+  fi
+  run git clone --quiet --local --no-checkout --origin origin -- "$abs_repo" "$dir" ||
+    clone_failed "$r" "$dir" "$key" "'git clone --local' failed"
+  if [ "$DRY_RUN" = true ]; then
+    info "[DRY-RUN] delete the branches and the remote origin ($repo) that the clone copied; leave HEAD unborn"
+  else
+    info "[EXEC] delete the branches and the remote origin ($repo) that the clone copied; leave HEAD unborn"
+    clone_drop_copied_refs "$dir" >&2 || clone_failed "$r" "$dir" "$key" "unable to delete the copied refs"
+  fi
+  { clone_copy_remote "$repo" "$dir" upstream && clone_copy_remote "$repo" "$dir" origin; } ||
+    clone_failed "$r" "$dir" "$key" "unable to copy the remotes of $repo"
+  if [ -n "$gh_resolved" ]; then
+    run git -C "$dir" config remote.upstream.gh-resolved "$gh_resolved" ||
+      clone_failed "$r" "$dir" "$key" "unable to copy remote.upstream.gh-resolved"
+  fi
+
+  if [ "$vcs" = jj ]; then
+    run "${JJ[@]}" git init --colocate "$dir" || clone_failed "$r" "$dir" "$key" "'jj git init --colocate' failed"
+    # 'jj config path --repo' would create a config ID in a repository
+    # without one; such a repository has no config file to copy.
+    cfg=''
+    if [ -f "$repo/.jj/repo/config-id" ]; then
+      cfg=$(jjq "$repo" config path --repo 2>/dev/null) || cfg=''
+    fi
+    if [ -n "$cfg" ] && [ -f "$cfg" ]; then
+      if [ "$DRY_RUN" = true ]; then
+        info "[DRY-RUN] copy $cfg to the jj repo config file of the clone"
+      else
+        { dest_cfg=$(jjq "$dir" config path --repo) &&
+          run cp -- "$cfg" "$dest_cfg"; } ||
+          clone_failed "$r" "$dir" "$key" "unable to copy the jj repo config of $repo"
+      fi
+    fi
+    # 'jj git init' writes its own trunk() alias, which can name a branch of
+    # the canonical checkout.
+    plan=$(clone_trunk_plan "$repo")
+    case "$plan" in
+      set\ *)
+        run "${JJ[@]}" -R "$dir" --ignore-working-copy config set --repo 'revset-aliases."trunk()"' "${plan#set }" ||
+          clone_failed "$r" "$dir" "$key" "unable to set trunk()" ;;
+      unset)
+        run "${JJ[@]}" -R "$dir" --ignore-working-copy config unset --repo 'revset-aliases."trunk()"' || true ;;
+    esac
+    run "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote upstream ||
+      clone_failed "$r" "$dir" "$key" "fetching upstream failed"
+    if [ "$start" != base ] && [ "$has_origin" = true ]; then
+      run "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote origin ||
+        clone_failed "$r" "$dir" "$key" "fetching origin failed"
+    fi
+    # A canonical alias kept as a revset must resolve in the clone too.
+    if [ "$plan" = keep ] && [ "$DRY_RUN" = true ]; then
+      info "[DRY-RUN] check that trunk() resolves in the clone; else set it to the upstream main or master"
+    elif [ "$plan" = keep ]; then
+      commit=$(jj_commit "$dir" 'trunk()' 2>/dev/null) || commit=''
+      if { [ -z "$commit" ] || [[ $commit =~ ^0+$ ]]; } && tref=$(git_trunk_ref "$dir"); then
+        warn "$r: the trunk() alias of $repo does not resolve in the clone; the clone uses ${tref#upstream/}@upstream"
+        run "${JJ[@]}" -R "$dir" --ignore-working-copy config set --repo 'revset-aliases."trunk()"' "${tref#upstream/}@upstream" ||
+          clone_failed "$r" "$dir" "$key" "unable to set trunk()"
+      fi
+      commit=''
+    fi
+  else
+    run git -C "$dir" fetch --quiet upstream || clone_failed "$r" "$dir" "$key" "fetching upstream failed"
+    if [ "$start" != base ] && [ "$has_origin" = true ]; then
+      run git -C "$dir" fetch --quiet origin || clone_failed "$r" "$dir" "$key" "fetching origin failed"
+    fi
+  fi
+  # Whether <key>@origin exists: in the clone after its fetch, or (dry run)
+  # in the canonical checkout.
+  if [ "$start" != base ]; then
+    if [ "$DRY_RUN" = true ]; then
+      git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$key" && on_origin=true
+    else
+      git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$key" && on_origin=true
+    fi
+  fi
+  if [ "$vcs" = jj ] && [ "$on_origin" = true ]; then
+    track_origin_bookmark "$dir" "$key" || clone_failed "$r" "$dir" "$key" "unable to track $key@origin"
+  fi
+  if [ "$start" = local ]; then
+    # Forced: the tracking or the fetch of origin can have made <key> at the
+    # origin tip; the clone starts where the canonical checkout is.
+    run git -C "$dir" fetch --quiet "$abs_repo" "+refs/heads/$key:refs/heads/$key" ||
+      clone_failed "$r" "$dir" "$key" "unable to fetch branch $key from $repo"
+    if [ "$vcs" = jj ]; then
+      run "${JJ[@]}" -R "$dir" --ignore-working-copy git import ||
+        clone_failed "$r" "$dir" "$key" "'jj git import' failed"
+    fi
+  fi
+
+  if [ "$DRY_RUN" = false ]; then
+    if [ "$vcs" = jj ]; then
+      commit=$(jj_commit "$dir" "$base" 2>/dev/null) ||
+        clone_failed "$r" "$dir" "$key" "base '$base' does not resolve in the clone (a clone member has no local bookmarks of $repo)"
+    else
+      { gb=$(git_base "$dir" "$base") && commit=$(git -C "$dir" rev-parse --verify --quiet "$gb^{commit}"); } ||
+        clone_failed "$r" "$dir" "$key" "base '$base' does not resolve in the clone (a clone member has no local branches of $repo)"
+    fi
+    [ "$(printf '%s\n' "$commit" | grep -c .)" -eq 1 ] ||
+      clone_failed "$r" "$dir" "$key" "base '$base' must resolve to exactly one commit in the clone"
+    [[ ! $commit =~ ^0+$ ]] ||
+      clone_failed "$r" "$dir" "$key" "base '$base' resolves to the root commit in the clone"
+  fi
+
+  if [ "$vcs" = jj ]; then
+    rev=$base
+    [ "$start" = base ] || rev="bookmarks(exact:\"$key\")"
+    run "${JJ[@]}" -R "$dir" new "$rev" || clone_failed "$r" "$dir" "$key" "'jj new $rev' failed"
+    if [ "$start" = base ]; then
+      run "${JJ[@]}" -R "$dir" bookmark create "$key" -r @- ||
+        clone_failed "$r" "$dir" "$key" "unable to create bookmark $key"
+    fi
+  else
+    [ "$DRY_RUN" = false ] || gb=$(git_base "$repo" "$base") || gb=$base
+    case "$start" in
+      base) run git -C "$dir" checkout --quiet --no-track -b "$key" "$gb" ;;
+      local)
+        run git -C "$dir" checkout --quiet "$key" &&
+          { [ "$on_origin" = false ] || run git -C "$dir" branch --quiet --set-upstream-to="origin/$key" "$key"; } ;;
+      remote) run git -C "$dir" checkout --quiet --track -b "$key" "origin/$key" ;;
+    esac || clone_failed "$r" "$dir" "$key" "'git checkout' of $key failed"
+  fi
+  CLONE_BASE_COMMIT=$commit
+}
 
 cmd_create_or_add() {
   local mode=$1
@@ -477,15 +783,16 @@ cmd_create_or_add() {
   [ -z "$global_base" ] || default_base=$global_base
 
   # Static checks on every member before any network or mutation.
-  local -a errors=()
-  declare -A seen=()
-  local set_path dest repo vcs
+  local -a errors=() all_members=("${repos[@]}")
+  declare -A seen=() kind_of=()
+  local set_path dest repo vcs other okind common
   set_path=$(set_dir "$key")
   if [ "$mode" = create ]; then
     [ ! -e "$set_path" ] || refuse "worktree set '$key' already exists; use 'add' to add members"
   else
     manifest_require "$key"
     [ "$DRY_RUN" = true ] || lock_set "$key"
+    mapfile -t -O "${#all_members[@]}" all_members < <(manifest_members "$key")
   fi
   for r in "${repos[@]}"; do
     if ! [[ $r =~ $REPO_NAME_RE ]]; then
@@ -493,13 +800,22 @@ cmd_create_or_add() {
     fi
     if [ -n "${seen[$r]:-}" ]; then errors+=("$r: listed twice"); continue; fi
     seen[$r]=1
+    # A clone member must not hold another member or sit inside one: its
+    # cleanup deletes its whole directory, and jj would snapshot the other.
+    for other in "${all_members[@]}"; do
+      [[ $other == "$r/"* || $r == "$other/"* ]] || continue
+      if [ "$mode" = add ] && [ -n "$(manifest_get "$key" "$other" vcs)" ]; then
+        okind=$(member_kind "$key" "$other")
+      else
+        okind=$(select_kind "$other")
+      fi
+      if [ "$(select_kind "$r")" = clone ] || [ "$okind" = clone ]; then
+        errors+=("$r: $other would be inside it or hold it; a clone member cannot hold or sit inside another member"); continue 2
+      fi
+    done
     repo=$(repo_dir "$r")
     dest=$(member_dir "$key" "$r")
     if [ ! -e "$repo/.git" ]; then errors+=("$r: $repo is not a Git repository"); continue; fi
-    if [ -n "${UNSUPPORTED[$r]:-}" ]; then
-      errors+=("$r: not supported in worktree sets yet (${UNSUPPORTED[$r]}; $FIX_ISSUE_REF). Work in $repo on a branch named $key instead.")
-      continue
-    fi
     if [ "$mode" = add ] && [ -n "$(manifest_get "$key" "$r" vcs)" ]; then
       errors+=("$r: already a member of '$key'"); continue
     fi
@@ -507,6 +823,20 @@ cmd_create_or_add() {
     vcs=$(repo_vcs "$r")
     if [ "$vcs" = jj ]; then
       command -v jj >/dev/null 2>&1 || die "jj is required for $repo"
+    fi
+    kind_of[$r]=$(select_kind "$r")
+    if [ "${kind_of[$r]}" = clone ]; then
+      # A clone of a repository with alternates gets them too, and a build
+      # that copies the clone needs every object.
+      common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+      if [ -e "$common/objects/info/alternates" ]; then
+        errors+=("$r: $repo uses Git alternates ($common/objects/info/alternates), so a clone member would too"); continue
+      fi
+      # A clone member has its own repository: the workspaces and worktrees
+      # of repo/<name> do not concern it.
+      continue
+    fi
+    if [ "$vcs" = jj ]; then
       if jj_workspace_exists "$repo" "$key"; then
         errors+=("$r: jj workspace '$key' already exists (see '$SCRIPT_NAME prune')"); continue
       fi
@@ -524,13 +854,12 @@ cmd_create_or_add() {
   fi
 
   # Fetch, then branch and base checks.
-  declare -A start_of=() commit_of=() vcs_of=() track_of=() kind_of=()
+  declare -A start_of=() commit_of=() vcs_of=() track_of=()
   local base commit local_exists remote_exists gb
   for r in "${repos[@]}"; do
     repo=$(repo_dir "$r")
     vcs=$(repo_vcs "$r")
     vcs_of[$r]=$vcs
-    kind_of[$r]=$(select_kind "$r")
     base=${base_of[$r]:-$default_base}
     base_of[$r]=$base
     if [ "$DRY_RUN" = false ]; then
@@ -552,6 +881,12 @@ cmd_create_or_add() {
     if [ "$vcs" = jj ]; then
       local_exists=$(jj_count "$repo" "bookmarks(exact:\"$key\")") || { errors+=("$r: unable to query bookmarks"); continue; }
       remote_exists=$(jj_count "$repo" "remote_bookmarks(exact:\"$key\", exact:\"origin\")") || remote_exists=0
+      if [ "${kind_of[$r]}" = clone ]; then
+        # The clone takes the Git refs of repo/<name>, also those that jj
+        # has not imported yet.
+        git -C "$repo" show-ref --verify --quiet "refs/heads/$key" && local_exists=$((local_exists + 1))
+        git -C "$repo" show-ref --verify --quiet "refs/remotes/origin/$key" && remote_exists=$((remote_exists + 1))
+      fi
       commit=$(jj_commit "$repo" "$base" 2>/dev/null) || { errors+=("$r: base '$base' is not a valid revision"); continue; }
     else
       local_exists=0; remote_exists=0
@@ -605,13 +940,18 @@ cmd_create_or_add() {
     abs_dest="$ROOT/$dest"
     base=${base_of[$r]}
     if [ "$DRY_RUN" = false ]; then mkdir -p "$(dirname "$abs_dest")"; fi
-    if [ "${vcs_of[$r]}" = jj ]; then
+    if [ "${kind_of[$r]}" = clone ]; then
+      start=base
+      if [ "${start_of[$r]}" = existing ]; then
+        if [ -n "${track_of[$r]:-}" ]; then start=remote; else start=local; fi
+      fi
+      create_clone_member "$key" "$r" "$base" "$start"
+      [ "$DRY_RUN" = true ] || commit_of[$r]=$CLONE_BASE_COMMIT
+    elif [ "${vcs_of[$r]}" = jj ]; then
       start=$base
       if [ "${start_of[$r]}" = existing ]; then
         if [ -n "${track_of[$r]:-}" ]; then
-          run "${JJ[@]}" -R "$repo" bookmark track "$key" --remote=origin ||
-            run "${JJ[@]}" -R "$repo" bookmark track "$key@origin" ||
-            die "$r: unable to track $key@origin"
+          track_origin_bookmark "$repo" "$key" || die "$r: unable to track $key@origin"
         fi
         start="bookmarks(exact:\"$key\")"
       fi
@@ -673,13 +1013,28 @@ member_state() {
   S_UNSUPPORTED=${UNSUPPORTED[$r]:-}
 
   [ -d "$dest" ] || S_PRESENT=no
-  if [ ! -e "$repo/.git" ]; then
-    S_WORKSPACE=no
-    S_ERROR="$repo is missing"
-    return 0
-  fi
   if [ "$known_kind" = no ]; then
     S_ERROR="unknown member kind '$S_KIND'"
+    return 0
+  fi
+  # The branch of a clone member lives only in the clone.
+  if [ "$S_KIND" = clone ]; then
+    if [ "$S_PRESENT" = no ]; then
+      S_WORKSPACE=no
+      S_BOOKMARK=unknown
+      S_ERROR="the clone $dest is gone"
+      return 0
+    fi
+    # Without its own .git, Git and jj would find the workspace root.
+    if [ ! -d "$dest/.git" ]; then
+      S_WORKSPACE=no
+      S_BOOKMARK=unknown
+      S_ERROR="the clone $dest has no .git directory"
+      return 0
+    fi
+  elif [ ! -e "$repo/.git" ]; then
+    S_WORKSPACE=no
+    S_ERROR="$repo is missing"
     return 0
   fi
   local query_repo=$Q_REPO wc_revset=$Q_WC
@@ -691,7 +1046,8 @@ member_state() {
       rc=0
       out=$("${JJ[@]}" -R "$dest" log --no-graph -r @ -T 'empty' 2>&1) || rc=$?
       if [ "$rc" -ne 0 ]; then
-        if [[ ${out,,} == *stale* ]]; then
+        # Only a linked member shares its repository with other workspaces.
+        if [ "$S_KIND" = linked ] && [[ ${out,,} == *stale* ]]; then
           S_STALE=yes
         else
           S_ERROR=${out%%$'\n'*}
@@ -759,7 +1115,7 @@ member_state() {
 
   if [ "$remote" = true ] && [ "$S_MERGED" = no ] && [ "$S_AT_BASE" = no ]; then
     local slug
-    if slug=$(upstream_slug "$r") && command -v gh >/dev/null 2>&1; then
+    if slug=$(upstream_slug "$query_repo") && command -v gh >/dev/null 2>&1; then
       pr=$(gh pr list -R "$slug" --head "$key" --author @me --state merged --json url -q '.[0].url' 2>/dev/null) || pr=''
       if [ -n "$pr" ]; then S_MERGED='pr'; S_PR=$pr; fi
     fi
@@ -864,6 +1220,14 @@ remove_members() {
       errors+=("$r: unknown member kind '$Q_KIND'")
     fi
   done
+  # Also with --force: deleting a clone would delete its branch. Refuse the
+  # whole set, so that no member of a set with a clone member is lost.
+  local m clones
+  clones=$(set_clone_members "$key") || refuse "unable to read the member kinds of '$key'; nothing was removed"
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    errors+=("$m: clone member; this version cannot remove a clone member (it cannot fetch branch $key back into $(repo_dir "$m") first), so drop and remove refuse a set with one")
+  done <<<"$clones"
   if [ "${#errors[@]}" -gt 0 ]; then
     printf '  %s\n' "${errors[@]}" >&2
     refuse "nothing was removed"
@@ -1076,7 +1440,7 @@ cmd_bookmark() {
 # prune
 
 cmd_prune() {
-  local apply=false issues=0 r repo name root rel k member key_part out
+  local apply=false issues=0 r repo name root rel k member key_part out clones
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --apply) apply=true ;;
@@ -1092,6 +1456,16 @@ cmd_prune() {
     if [ "$apply" = true ] && ! try_lock_set "$k"; then
       warn "$k: busy (another $SCRIPT_NAME run holds it); skipped"
       issues=$((issues + 1))
+      continue
+    fi
+    if ! clones=$(set_clone_members "$k" | paste -sd ' ' -); then
+      issues=$((issues + 1))
+      warn "$k: unable to read the member kinds; the set is kept as it is"
+      continue
+    fi
+    if [ -n "$clones" ]; then
+      issues=$((issues + 1))
+      warn "$k: has clone members ($clones); prune does not support clone members yet, so the set is kept as it is"
       continue
     fi
     while IFS= read -r member; do
@@ -1206,18 +1580,16 @@ cmd_repos() {
     reason=${UNSUPPORTED[$r]:-}
     hint=''
     [ -z "$reason" ] || hint=$(fix_hint "$r")
-    # create refuses an unsupported repository, so it has no kind.
-    kind=''
-    [ -n "$reason" ] || kind=$(select_kind "$r")
+    kind=$(select_kind "$r")
     if [ "$json" = true ]; then
       objs+=("$(jq -n --arg repo "$r" --arg reason "$reason" --arg hint "$hint" --arg kind "$kind" \
-        '{repo: $repo, supported: ($reason == ""), kind: (if $kind == "" then null else $kind end),
+        '{repo: $repo, supported: ($reason == ""), kind: $kind,
           reason: (if $reason == "" then null else $reason end),
           fix_commit_on_trunk: (if $hint == "" then null else $hint end)}')")
     elif [ -z "$reason" ]; then
-      printf '%s\tsupported\n' "$r"
+      printf '%s\tsupported\tkind=%s\n' "$r" "$kind"
     else
-      printf '%s\tunsupported\t%s' "$r" "$reason"
+      printf '%s\tunsupported\tkind=%s\t%s' "$r" "$kind" "$reason"
       [ -z "$hint" ] || printf '\t(trunk has %s referencing %s; verify and update the table in %s)' "$hint" "$FIX_ISSUE_REF" "scripts/$SCRIPT_NAME"
       printf '\n'
     fi

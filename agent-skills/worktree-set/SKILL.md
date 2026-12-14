@@ -8,9 +8,10 @@ description: Use when starting a ticket or POC that needs its own checkout of re
 A worktree set is `worktree/<key>/`: one member per repository, all on the
 branch `<key>`, plus a `worktree.json` manifest that records the `kind` of
 each member. A `linked` member is a Git worktree of `repo/<name>`, and a jj
-workspace when the repository uses jj. `create` selects the kind; `list`,
-`status`, and `repos` show
-it. `scripts/worktree.sh` is the implementation and
+workspace when the repository uses jj. A `clone` member is a local clone of
+`repo/<name>` with its own `.git` directory. `create` selects the kind;
+`list`, `status`, and `repos` show it. `scripts/worktree.sh` is the
+implementation and
 `bash scripts/worktree.sh --help` is the source of truth for its flags.
 `worktree/AGENTS.md` holds the rules for working inside a member.
 [DESIGN.md](DESIGN.md) records the rationale and the full behavior; read it
@@ -34,10 +35,14 @@ in every member, so pick it before creating anything.
 
 ## 2. Check which repositories can join
 
-Run `bash scripts/worktree.sh repos`. Repositories marked `unsupported` still
-break their Makefile builds from a worktree (longhorn/longhorn#14427) and
-cannot join a set. Do their part of the ticket in `repo/<name>` on a branch
-named `<key>`, with the normal PR workflow.
+Run `bash scripts/worktree.sh repos`. A repository marked `unsupported`
+still breaks its Makefile builds from a linked member
+(longhorn/longhorn#14427), so it joins as a clone member (`kind=clone`),
+unless its canonical checkout uses Git alternates.
+A clone member fetches by itself: the fetches of `repo/<name>` do not reach
+it, and you rebase it by hand inside the member. `drop`, `remove`, and
+`prune` do not support clone members yet: they keep a set with a clone
+member as it is, also its linked members.
 
 When `repos` reports a fix commit on trunk for an unsupported repository,
 tell the user the table in `scripts/worktree.sh` may be outdated; the user
@@ -56,9 +61,15 @@ bash scripts/worktree.sh create --issue <n> [--slug <s>] <repo>...
 - `add <key> <repo>...` adds members later; `drop <key> <repo>...` removes
   some.
 
-`create` fetches `upstream` and, like any jj command, snapshots each
-canonical checkout. Done when it exits 0 and `status <key>` lists every
-member with `bookmark=ok`.
+`create` fetches `upstream` in each canonical checkout. Each linked jj
+member snapshots its canonical checkout, like any jj command. For each clone
+member, `create` prints a warning, clones `repo/<name>` with hardlinks and no
+alternates, and copies its remotes, its `gh` default repository, and its jj
+repo config. It sets `trunk()` to the trunk branch of `repo/<name>` at
+`upstream`, and fetches `upstream` in the clone (and `origin` with
+`--adopt`). A base for a clone member must resolve in the clone: a local
+bookmark of `repo/<name>` does not. `-n` shows these steps. Done when it
+exits 0 and `status <key>` lists every member with `bookmark=ok`.
 
 ## 4. Work in the members
 
@@ -74,7 +85,7 @@ member:
 
 | Field | Meaning | Action |
 |---|---|---|
-| `kind` | the member kind from the manifest (`linked`) | none |
+| `kind` | the member kind from the manifest (`linked` or `clone`); the other fields of a clone member come from the clone's own refs | for a clone member, fetch inside it first |
 | `uncommitted` | the working-copy commit has changes | commit them |
 | `lag` | commits the branch does not point to yet | `worktree.sh bookmark <key>` |
 | `commits` | commits on the branch beyond its base | none |
@@ -95,6 +106,9 @@ Remove a set when the user asks or the ticket's PRs are merged. Run
 bash scripts/worktree.sh remove <key> [--delete-bookmarks] [--archive]
 ```
 
+- `remove` and `drop` refuse a set with a clone member, also with
+  `--force`: this version cannot fetch the branch of a clone back into
+  `repo/<name>` before it deletes the clone.
 - `remove` refuses while any member has uncommitted or unpublished work and
   names each one. `--force` overrides that guard; use it only with the
   user's approval for that set. jj members keep the work as a commit and

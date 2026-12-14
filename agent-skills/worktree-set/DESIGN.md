@@ -1,7 +1,8 @@
 # Design: worktree sets
 
 Status: implemented 2026-11-04 in `scripts/worktree.sh`, tested by
-`scripts/tests/test_worktree.sh`. Related upstream work: longhorn/longhorn#14427
+`scripts/tests/test_worktree.sh`; clone members (create and status) added
+2026-12-14. Related upstream work: longhorn/longhorn#14427
 (make repository builds work in Git worktrees and jj workspaces).
 
 ## 1. Problem and constraints
@@ -78,7 +79,8 @@ worktree/                 gitignored except worktree/AGENTS.md
   <key>/
     worktree.json         manifest
     .lock                 flock target
-    <repo>/               jj workspace <key> of repo/<repo>
+    <repo>/               linked member: jj workspace <key> of repo/<repo>
+                          clone member: local clone of repo/<repo>
 ```
 
 `worktree/` sits at the root because `ticket/` entries are deleted by
@@ -88,8 +90,8 @@ copy, and a root subfolder inherits the root `mise.toml` (Go, Node,
 
 ## 4. Key
 
-One key names the set directory, the jj workspace in each member, the local
-branch, and the pushed branch.
+One key names the set directory, the jj workspace in each linked jj member,
+the local branch, and the pushed branch.
 
 - Ticket-bound `<issue>-<slug>` (longhorn/longhorn issue, no leading zeros);
   unbound `<slug>` starting with a letter for POCs and spikes.
@@ -124,7 +126,10 @@ branch, and the pushed branch.
 
 `kind` is the member kind. A `linked` member is a Git worktree of the
 canonical checkout `repo/<name>`, and a jj workspace when the repository uses
-jj. `create` and `add` select the kind; there is no flag.
+jj. A `clone` member is a local clone of `repo/<name>` with its own `.git`
+directory and, for jj, its own jj repository (section 7). `create` and `add`
+select the kind: `clone` for a repository in `UNSUPPORTED`, `linked` for all
+others; there is no flag. A member keeps its kind when the table changes.
 
 A version 1 manifest has no `kind`, and its members are `linked`. The script
 reads version 1 manifests as they are and does not migrate them. Each change
@@ -146,13 +151,19 @@ reconciles them.
 ## 6. Behavior
 
 - Repository names are paths under `repo/` whose segments start with a
-  letter or digit, so `foo/.` cannot alias `foo` or slip past the
-  unsupported list. At most one global `--base` is accepted.
-- `create`/`add` validate every member first (repository exists, not
-  unsupported, destination free, no workspace or branch named `<key>`),
-  fetch `upstream` (and `origin` with `--adopt`), resolve each base to one
-  commit, and only then create workspaces and the `<key>` bookmark at `@-`.
-  On a mid-way failure the manifest lists exactly the members that exist.
+  letter or digit, so `foo/.` cannot alias `foo` or slip past the member
+  kind that the unsupported list selects. At most one global `--base` is
+  accepted.
+- `create`/`add` validate every member first (repository exists, destination
+  free, no workspace or branch named `<key>`; the workspace and worktree
+  checks apply only to linked members; a clone member cannot hold or sit
+  inside another member), fetch `upstream` (and `origin` with `--adopt`) in
+  each canonical checkout, check the `<key>` branch there (for a clone
+  member also in the Git refs that jj has not imported), resolve each base
+  to one commit, and only then create workspaces and the `<key>` bookmark
+  at `@-`. A clone member is made as section 7 describes, and its
+  `base_commit` comes from the clone. On a mid-way failure the manifest
+  lists exactly the members that exist. `-n` prints every step.
 - `status` fields: `kind` (from the manifest), `uncommitted` (`"<key>"@` non-empty), `commits`
   (`base..<key>`), `lag` (`<key>.."<key>"@-`), `unpublished`
   (`(base.."<key>"@) ~ empty() ~ ::remote_bookmarks(exact:"<key>", exact:"origin")`),
@@ -160,7 +171,13 @@ reconciles them.
   upstream remote branch contains the bookmark, independent of the base
   revset; `pr` from `gh pr list --head <key> --author @me --state merged`
   with `--remote`), `bookmark`, `stale`, and `unsupported`. A failed query
-  becomes an `error` so that guards fail closed.
+  becomes an `error` so that guards fail closed. For a clone member the
+  queries run in the clone, with `@` instead of `"<key>"@`, because its jj
+  workspace is `default`; its refs are as new as its last fetch.
+- `drop`/`remove` refuse a set with a clone member, also with `--force`,
+  and `prune` reports such a set and keeps all of its members, until the
+  fetch of the clone's branch back into the canonical checkout exists:
+  deleting the clone would delete the branch.
 - `drop`/`remove` inspect every member first, run `update-stale` on stale
   members (jj 0.46 `workspace remove` refuses stale workspaces,
   jj-vcs/jj#10276), refuse uncommitted or unpublished work unless `--force`,
@@ -180,19 +197,64 @@ reconciles them.
   members, holding each set's lock and skipping busy sets. It never deletes a
   directory and ignores workspaces and worktrees outside `worktree/`.
 - Invariants: files change only under `worktree/<key>/`, repository
-  metadata, and `ticket/*/worktree-<key>.json` for `--archive`; the only
-  bookmark touched is `<key>`; network access is fetches and read-only `gh`;
+  metadata, the jj repo config directory of a clone member, and
+  `ticket/*/worktree-<key>.json` for `--archive`; the only bookmark touched
+  is `<key>`; network access is fetches and read-only `gh`;
   `add`, `drop`, `remove`, `bookmark`, and `prune --apply` hold `flock` on the
   set's lock before their checks (`create` right after creating the set).
 
-## 7. Unsupported repositories
+## 7. Unsupported repositories and clone members
 
-Repositories whose Makefile builds fail or pass silently from a worktree
-cannot join a set; their part of a ticket stays in `repo/<name>` on a branch
-named `<key>`. The list lives in `UNSUPPORTED` in `scripts/worktree.sh`, and
-`worktree.sh repos` shows it with a hint when trunk already contains a commit
-referencing longhorn/longhorn#14427. Initial entries, from an evaluation of
-upstream main/master:
+Repositories whose Makefile builds fail or pass silently from a linked
+member join a set as clone members. In a linked member, `.git` is a file that
+points outside the build context, so a container build that runs `git` on a
+copy of the source tree fails (longhorn/longhorn#14427). A clone member has
+a complete `.git` directory, so these builds work as in the canonical
+checkout. The list lives in `UNSUPPORTED` in `scripts/worktree.sh`, and
+`worktree.sh repos` shows it, with the kind that `create` selects and a
+hint when trunk already contains a commit referencing
+longhorn/longhorn#14427.
+
+A clone member is made in this order, after all checks:
+
+1. `mkdir` of the destination (a cleanup deletes only a directory that this
+   run made), then `git clone --local --no-checkout --origin origin` of the
+   canonical checkout: objects are hardlinked (almost no extra disk space;
+   less than a second for longhorn-manager), never `--shared`,
+   `--reference`, or an alternates file, because a container that copies
+   the tree needs every object. A canonical checkout with an alternates
+   file is refused, because the clone would copy it.
+2. The local branches and the remote `origin` (the path of the canonical
+   checkout, with its remote-tracking refs) that the clone made are
+   deleted, and `HEAD` is left unborn, so that `jj git init` starts on an
+   empty working copy. The `upstream` and `origin` remotes of the canonical
+   checkout are added with all their URLs and push URLs, in order; a
+   relative path becomes absolute. The log lines of the script name the
+   remotes, not the URLs.
+3. `remote.upstream.gh-resolved`, when the canonical checkout has it.
+4. For jj: `jj git init --colocate`, then a copy of the canonical jj repo
+   config file (`$XDG_CONFIG_HOME/jj/repos/<config-id>/config.toml`) when it
+   exists. `jj git init` writes its own `trunk()` alias, which can name a
+   branch of the canonical checkout. The clone's alias becomes
+   `<branch>@upstream`, where `<branch>` is the branch of the canonical
+   `trunk()` alias (any remote), or else the upstream `main` or `master`. A
+   canonical alias that is a more complex revset stays as copied, unless it
+   resolves to no commit or to the root commit in the clone after step 5;
+   then the clone uses the upstream `main` or `master`.
+5. A fetch of `upstream` in the clone, and of `origin` with `--adopt`. An
+   adopted local branch of the canonical checkout is fetched from it.
+6. The base is resolved in the clone and must be one commit that is not the
+   root commit. A new branch starts with `jj new <base>` and
+   `jj bookmark create <key> -r @-` (Git: `git checkout -b <key>`). An
+   adopted branch tracks `<key>@origin` when it exists and starts with
+   `jj new <key>` (Git: `git checkout <key>`, with `origin/<key>` as
+   upstream); `base_commit` is still the base.
+
+A failure in these steps deletes the clone and its jj repo config directory
+(only when its name is the clone's `.jj/repo/config-id`), and the manifest
+keeps only the members that exist. A clone member fetches by itself and is
+rebased by hand inside it. Initial entries, from an evaluation of upstream
+main/master:
 
 | Repo | Reason |
 |---|---|
@@ -205,7 +267,9 @@ upstream main/master:
 | sparse-tools | Dapper ci aborts in scripts/version |
 | types | make validate/ci pass silently (scripts/checkdiff) |
 
-Remove an entry once its fix is merged and `make ci` passes from a member.
+Remove an entry once its fix is merged and `make ci` passes from a linked
+member. New sets then make linked members for it; existing clone members
+stay clone members until their set is removed.
 
 ## 8. Alternatives considered
 
@@ -220,8 +284,15 @@ Remove an entry once its fix is merged and `make ci` passes from a member.
 - gion, multree, clawk, worktrunk: none understands jj workspaces except the
   young grove and renri; the logic is small and must follow this workspace's
   guardrails anyway.
-- `git clone --local` per ticket: works with today's builds but duplicates
-  refs and is unnecessary once #14427 lands.
+- `git clone --local` for every member: works with today's builds, but each
+  clone fetches by itself and needs its own removal path. The chosen design
+  uses it only for the repositories in `UNSUPPORTED`, because the team does
+  not plan to fix #14427 soon and these repositories (longhorn-manager in
+  particular) often have several stories open at once.
+- Keep unsupported repositories out of sets (the first design): their work
+  had to stay in `repo/<name>`, one branch at a time.
+- `git clone --shared` or `--reference`: faster, but the alternates file
+  points outside the build context, which breaks the same builds.
 
 ## 9. Known limitations
 
@@ -238,10 +309,21 @@ Remove an entry once its fix is merged and `make ci` passes from a member.
   repository-wide, including entries outside `worktree/`.
 - Removal deletes ignored files in the member (build output, `.env`); the
   guards do not report them.
-- Stale-workspace handling and a failure in the middle of `create` are not
-  covered by the offline tests.
+- Stale-workspace handling and a failure in the middle of creating a linked
+  member are not covered by the offline tests.
 - The sync-crd-helm and interaction-mapper skill scripts always use
-  `repo/longhorn-manager`, `repo/longhorn`, and `repo/types`.
+  `repo/longhorn-manager`, `repo/longhorn`, and `repo/types`, also when
+  these are clone members of a set.
+- A base of a clone member must resolve in the clone: a local bookmark of
+  the canonical checkout does not.
+- A canonical `trunk()` alias that is a revset other than
+  `<branch>@<remote>` is copied as it is; the clone only checks that it
+  resolves to a commit other than the root commit. `scripts/repo-init.sh`
+  writes only `<branch>@upstream`.
+- `drop`, `remove`, and `prune` do not handle clone members yet.
+- Without `--adopt`, the check for an existing `<key>` on `origin` uses the
+  refs of the canonical checkout from its last fetch of `origin`, for a
+  clone member as for a linked member.
 - `gh pr list --head` matches by branch name; `--author @me` narrows it.
 - Fixed container image and container names in some Makefiles (for example
   `go-iscsi-helper-test`, `longhorn-spdk-engine-test`, and the
