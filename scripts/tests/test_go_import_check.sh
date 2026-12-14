@@ -30,7 +30,7 @@ write_file() { # <path> <import block lines...>: a Go file with one import block
   { printf 'package pkg\n\nimport (\n'; printf '%s\n' "$@"; printf ')\n\nfunc use() {}\n'; } > "$path"
 }
 
-new_repo() { # <dir>: pkg/a.go with three import groups is the base
+new_repo() { # <dir>: pkg/a.go with groups in the team order is the base
   local repo=$1
   mkdir -p "$repo/pkg"
   git -C "$repo" init -q -b master
@@ -40,68 +40,97 @@ new_repo() { # <dir>: pkg/a.go with three import groups is the base
   write_file "$repo/pkg/a.go" \
     '	"fmt"' '	"os"' '' \
     '	"github.com/sirupsen/logrus"' '' \
-    '	"example.com/x/util"' '	xtypes "example.com/x/types"'
+    '	"example.com/x/util"' '' \
+    '	xtypes "example.com/x/types"'
   git -C "$repo" add -A
   git -C "$repo" commit -q -m "chore: base"
 }
 
-# A repository without its own checker: existing imports stay in place.
+# A repository without its own checker gets the longhorn-manager checker.
 r=$TMP/add; new_repo "$r"
 write_file "$r/pkg/a.go" \
   '	"fmt"' '	"os"' '	"strings"' '' \
   '	"github.com/sirupsen/logrus"' '' \
   '	lhnet "github.com/longhorn/go-common-libs/net"' '' \
-  '	"example.com/x/util"' '	xtypes "example.com/x/types"'
-expect "new imports beside the existing ones pass" 0 "Go import check passed" "$r"
+  '	"example.com/x/util"' '' \
+  '	xtypes "example.com/x/types"'
+expect "new imports in the team order pass" 0 "Go import check passed for 1 file(s)" "$r"
 
 r=$TMP/remove; new_repo "$r"
 write_file "$r/pkg/a.go" \
   '	"fmt"' '' \
-  '	"example.com/x/util"' '	xtypes "example.com/x/types"'
+  '	"example.com/x/util"'
 expect "removed imports pass" 0 "Go import check passed" "$r"
 
-r=$TMP/move; new_repo "$r"
+r=$TMP/fix; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	"github.com/sirupsen/logrus"' '	"fmt"' '' \
+  '	xtypes "example.com/x/types"' '	"example.com/x/util"' '	"os"'
+git -C "$r" commit -q -am "chore: a base block that the checker rejects"
 write_file "$r/pkg/a.go" \
   '	"fmt"' '	"os"' '' \
   '	"github.com/sirupsen/logrus"' '' \
-  '	xtypes "example.com/x/types"' '' \
-  '	"example.com/x/util"'
-expect "an existing import that moves fails" 1 'xtypes "example.com/x/types" moved above "example.com/x/util"' "$r"
+  '	"example.com/x/util"' '' \
+  '	xtypes "example.com/x/types"'
+expect "existing imports that move into the team order pass" 0 "Go import check passed" "$r"
 
-r=$TMP/split; new_repo "$r"
-write_file "$r/pkg/a.go" \
-  '	"fmt"' '' '	"os"' '' \
-  '	"github.com/sirupsen/logrus"' '' \
-  '	"example.com/x/util"' '	xtypes "example.com/x/types"'
-expect "a split of an existing group fails" 1 '"fmt" and "os" were in one group and are now apart' "$r"
-
-r=$TMP/merge; new_repo "$r"
-write_file "$r/pkg/a.go" \
-  '	"fmt"' '	"os"' \
-  '	"github.com/sirupsen/logrus"' '' \
-  '	"example.com/x/util"' '	xtypes "example.com/x/types"'
-expect "a merge of two existing groups fails" 1 'were in two groups and are now in one' "$r"
-
-r=$TMP/origin; new_repo "$r"
+r=$TMP/mixed; new_repo "$r"
 write_file "$r/pkg/a.go" \
   '	"fmt"' '	"github.com/pkg/errors"' '	"os"' '' \
   '	"github.com/sirupsen/logrus"' '' \
+  '	"example.com/x/util"' '' \
+  '	xtypes "example.com/x/types"'
+expect "a group of mixed categories fails" 1 "import group contains mixed categories" "$r"
+
+r=$TMP/alias-group; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	"fmt"' '	"os"' '' \
+  '	"github.com/sirupsen/logrus"' '' \
   '	"example.com/x/util"' '	xtypes "example.com/x/types"'
-expect "a new import in a group of another origin gets a note" 0 'note: pkg/a.go: new third-party import "github.com/pkg/errors" is in a group of standard library imports' "$r"
+expect "an aliased import in the group without alias fails" 1 "import group contains mixed categories" "$r"
+
+r=$TMP/order; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	"github.com/sirupsen/logrus"' '' \
+  '	"fmt"' '	"os"' '' \
+  '	"example.com/x/util"'
+expect "groups in the wrong order fail" 1 "import groups are in the wrong order" "$r"
+
+r=$TMP/duplicate; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	"fmt"' '	"os"' '' \
+  '	"github.com/sirupsen/logrus"' '' \
+  '	"example.com/x/util"' '' \
+  '	"example.com/x/util"'
+expect "a duplicate import fails" 1 'duplicate import "example.com/x/util"' "$r"
+
+r=$TMP/blank-alias; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	"fmt"' '	"os"' '' \
+  '	_ "embed"' '' \
+  '	"github.com/sirupsen/logrus"' '' \
+  '	. "example.com/x/util"'
+expect "blank and dot imports in their alias groups pass" 0 "Go import check passed" "$r"
+
+r=$TMP/blank-mixed; new_repo "$r"
+write_file "$r/pkg/a.go" \
+  '	_ "embed"' '	"fmt"' '' \
+  '	"github.com/sirupsen/logrus"'
+expect "a blank import in the group without alias fails" 1 "import group contains mixed categories" "$r"
 
 r=$TMP/newfile; new_repo "$r"
-write_file "$r/pkg/b.go" '	"os"' '	"fmt"'
-expect "a new file passes" 0 "Go import check passed" "$r"
+write_file "$r/pkg/b.go" '	"os"' '	"github.com/sirupsen/logrus"'
+expect "a new file is checked too" 1 "pkg/b.go: import group contains mixed categories" "$r"
+
+r=$TMP/vendor; new_repo "$r"
+mkdir -p "$r/vendor/example.com/y"
+write_file "$r/vendor/example.com/y/y.go" '	"os"' '	"github.com/sirupsen/logrus"'
+expect "a vendor file is not checked" 0 "no changed Go files" "$r"
 
 # A cgo preamble with C declarations does not hide the import block below it.
-cgo_file() { # <path> <first import> <second import>
-  printf 'package pkg\n\n/*\n#include <stdio.h>\nconst char *name = "x";\n*/\nimport "C"\n\nimport (\n\t"%s"\n\t"%s"\n)\n\nfunc use() {}\n' "$2" "$3" > "$1"
-}
 r=$TMP/cgo; new_repo "$r"
-cgo_file "$r/pkg/c.go" fmt os
-git -C "$r" add -A; git -C "$r" commit -q -m "chore: add a cgo file"
-cgo_file "$r/pkg/c.go" os fmt
-expect "a moved import below a cgo preamble fails" 1 '"os" moved above "fmt"' "$r"
+printf 'package pkg\n\n/*\n#include <stdio.h>\nconst char *name = "x";\n*/\nimport "C"\n\nimport (\n\t"os"\n\t"github.com/sirupsen/logrus"\n)\n\nfunc use() {}\n' > "$r/pkg/c.go"
+expect "a mixed block below a cgo preamble fails" 1 "pkg/c.go: import group contains mixed categories" "$r"
 
 # A repository with its own checker: that checker decides.
 r=$TMP/own-fail; new_repo "$r"
@@ -116,9 +145,8 @@ mkdir -p "$r/.github/scripts"
 printf 'import sys\nsys.exit(0)\n' > "$r/.github/scripts/check_go_imports.py"
 git -C "$r" add -A; git -C "$r" commit -q -m "ci: add the import checker"
 write_file "$r/pkg/a.go" \
-  '	xtypes "example.com/x/types"' '	"example.com/x/util"' '' \
-  '	"fmt"' '	"os"'
-expect "the own checker passes a moved import" 0 "with its own checker" "$r"
+  '	"github.com/sirupsen/logrus"' '	"fmt"'
+expect "the own checker decides over the longhorn-manager checker" 0 "with its own .github/scripts/check_go_imports.py" "$r"
 
 r=$TMP/unchanged; new_repo "$r"
 expect "no changed Go file passes" 0 "no changed Go files" "$r"

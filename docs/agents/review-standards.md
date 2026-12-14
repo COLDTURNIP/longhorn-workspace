@@ -50,9 +50,9 @@ that differs only in characters (a dash, an arrow, a multiplication sign),
 spacing, blank lines, alignment, lock or error-handling style, or the
 wording of a comment is a finding, and the fix restores the upstream bytes.
 A struct or a literal that gets a new field keeps its blank lines and its
-field groups. In a repository without its own import checker
-(`skill://go-import-check`), existing import lines stay where they are, and
-a new import joins the group where the file keeps imports of that kind.
+field groups. Every changed Go file passes the longhorn-manager import
+checker (the team convention); this may move existing imports in that file
+(`skill://go-import-check`).
 
 ## Earned surface
 
