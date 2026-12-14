@@ -91,8 +91,19 @@ Subcommands:
   list [--json]
         List sets with their members, kinds, and bases.
   status [<key>] [--remote] [--json]
-        Per member: kind, stale, uncommitted, commits, lag, unpublished, merged.
+        Per member: kind, stale, uncommitted, commits, lag, behind,
+        unpublished, merged. behind counts the commits of the base that
+        <key> does not contain. status does not fetch: run 'sync' first.
         --remote also asks GitHub for a merged PR from branch <key>.
+  sync [<key>...] [-n|--dry-run]
+        Fetch for the members of the sets; without a key, for all sets. A
+        clone member fetches upstream and its <key> from origin (a jj
+        clone: the remotes of its git.fetch setting, when set). The
+        repo/<repo> of linked members fetches once per run: for jj, only
+        the remote branches of the bases and the <key> branches from
+        origin.
+        jj keeps the commits that become unreachable, so the fetch rebases
+        nothing. sync runs no rebase.
   bookmark <key> [<repo>...]
         Run 'jj bookmark advance <key> --to @-' in each jj member.
   path <key> [<repo>]
@@ -177,13 +188,29 @@ find_workspace_root() {
 # ---------------------------------------------------------------------------
 # Command helpers
 
-run() {
+# log_command: log a planned or a run command; returns 1 in a dry run, when
+# the caller must not run it.
+log_command() {
   if [ "$DRY_RUN" = true ]; then
     info "[DRY-RUN] $*"
-    return 0
+    return 1
   fi
   info "[EXEC] $*"
+}
+
+run() {
+  log_command "$@" || return 0
   "$@" >&2
+}
+
+# run_quiet: as run, but the output of the command goes to stderr only when
+# the command fails.
+run_quiet() {
+  log_command "$@" || return 0
+  local out rc=0
+  out=$("$@" 2>&1) || rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "$out" >&2
+  return "$rc"
 }
 
 jjq() {
@@ -655,7 +682,7 @@ create_clone_member() {
   fi
 
   if [ "$vcs" = jj ]; then
-    run "${JJ[@]}" git init --colocate "$dir" || clone_failed "$r" "$dir" "$key" "'jj git init --colocate' failed"
+    run_quiet "${JJ[@]}" git init --colocate "$dir" || clone_failed "$r" "$dir" "$key" "'jj git init --colocate' failed"
     # 'jj config path --repo' would create a config ID in a repository
     # without one; such a repository has no config file to copy.
     cfg=''
@@ -681,10 +708,10 @@ create_clone_member() {
       unset)
         run "${JJ[@]}" -R "$dir" --ignore-working-copy config unset --repo 'revset-aliases."trunk()"' || true ;;
     esac
-    run "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote upstream ||
+    run_quiet "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote upstream ||
       clone_failed "$r" "$dir" "$key" "fetching upstream failed"
     if [ "$start" != base ] && [ "$has_origin" = true ]; then
-      run "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote origin ||
+      run_quiet "${JJ[@]}" -R "$dir" --ignore-working-copy git fetch --remote origin ||
         clone_failed "$r" "$dir" "$key" "fetching origin failed"
     fi
     # A canonical alias kept as a revset must resolve in the clone too.
@@ -700,9 +727,9 @@ create_clone_member() {
       commit=''
     fi
   else
-    run git -C "$dir" fetch --quiet upstream || clone_failed "$r" "$dir" "$key" "fetching upstream failed"
+    run_quiet git -C "$dir" fetch --quiet upstream || clone_failed "$r" "$dir" "$key" "fetching upstream failed"
     if [ "$start" != base ] && [ "$has_origin" = true ]; then
-      run git -C "$dir" fetch --quiet origin || clone_failed "$r" "$dir" "$key" "fetching origin failed"
+      run_quiet git -C "$dir" fetch --quiet origin || clone_failed "$r" "$dir" "$key" "fetching origin failed"
     fi
   fi
   # Whether <key>@origin exists: in the clone after its fetch, or (dry run)
@@ -890,16 +917,16 @@ cmd_create_or_add() {
     base_of[$r]=$base
     if [ "$DRY_RUN" = false ]; then
       if [ "$vcs" = jj ]; then
-        run "${JJ[@]}" -R "$repo" --ignore-working-copy git fetch --remote upstream ||
+        run_quiet "${JJ[@]}" -R "$repo" --ignore-working-copy git fetch --remote upstream ||
           { errors+=("$r: fetching upstream failed"); continue; }
         if [ "$adopt" = true ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-          run "${JJ[@]}" -R "$repo" --ignore-working-copy git fetch --remote origin ||
+          run_quiet "${JJ[@]}" -R "$repo" --ignore-working-copy git fetch --remote origin ||
             { errors+=("$r: fetching origin failed"); continue; }
         fi
       else
-        run git -C "$repo" fetch upstream || { errors+=("$r: fetching upstream failed"); continue; }
+        run_quiet git -C "$repo" fetch upstream || { errors+=("$r: fetching upstream failed"); continue; }
         if [ "$adopt" = true ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-          run git -C "$repo" fetch origin || { errors+=("$r: fetching origin failed"); continue; }
+          run_quiet git -C "$repo" fetch origin || { errors+=("$r: fetching origin failed"); continue; }
         fi
       fi
     fi
@@ -1034,7 +1061,7 @@ member_state() {
   S_VCS=$(manifest_get "$key" "$r" vcs)
   S_BASE=$(manifest_get "$key" "$r" base)
   S_BASE_COMMIT=$(manifest_get "$key" "$r" base_commit)
-  S_PRESENT=yes; S_WORKSPACE=yes; S_STALE=no; S_UNCOMMITTED=no; S_COMMITS=0; S_LAG=0
+  S_PRESENT=yes; S_WORKSPACE=yes; S_STALE=no; S_UNCOMMITTED=no; S_COMMITS=0; S_LAG=0; S_BEHIND=0
   S_UNPUBLISHED=0; S_MERGED=no; S_BOOKMARK=ok; S_AT_BASE=no; S_PR=''; S_ERROR=''
   S_UNSUPPORTED=${UNSUPPORTED[$r]:-}
 
@@ -1087,6 +1114,10 @@ member_state() {
     else
       S_COMMITS=$(jj_count "$query_repo" "($S_BASE)..bookmarks(exact:\"$key\")") ||
         { S_ERROR="base '$S_BASE' no longer resolves"; return 0; }
+      # behind: the base commits that the branch does not contain.
+      out=$(jj_count "$query_repo" "bookmarks(exact:\"$key\")..($S_BASE)") ||
+        { S_ERROR="unable to count the commits of base '$S_BASE' that $key does not contain"; return 0; }
+      S_BEHIND=$out
       bm_commit=$(jj_commit "$query_repo" "bookmarks(exact:\"$key\")") ||
         { S_ERROR="unable to resolve bookmark $key"; return 0; }
       if [ "$bm_commit" = "$S_BASE_COMMIT" ]; then
@@ -1113,6 +1144,9 @@ member_state() {
     if git -C "$query_repo" show-ref --verify --quiet "refs/heads/$key"; then
       S_COMMITS=$(git -C "$query_repo" rev-list --count "$gb..refs/heads/$key" 2>/dev/null) ||
         { S_ERROR="base '$S_BASE' no longer resolves"; return 0; }
+      out=$(git -C "$query_repo" rev-list --count "refs/heads/$key..$gb" 2>/dev/null) ||
+        { S_ERROR="unable to count the commits of base '$S_BASE' that $key does not contain"; return 0; }
+      S_BEHIND=$out
       bm_commit=$(git -C "$query_repo" rev-parse "refs/heads/$key")
       if [ "$bm_commit" = "$S_BASE_COMMIT" ]; then
         S_AT_BASE=yes
@@ -1151,12 +1185,12 @@ member_state() {
 member_state_json() {
   jq -n --arg key "$1" --arg repo "$2" --arg kind "$S_KIND" --arg vcs "$S_VCS" --arg base "$S_BASE" \
     --arg present "$S_PRESENT" --arg workspace "$S_WORKSPACE" --arg stale "$S_STALE" \
-    --arg uncommitted "$S_UNCOMMITTED" --argjson commits "$S_COMMITS" --argjson lag "$S_LAG" \
+    --arg uncommitted "$S_UNCOMMITTED" --argjson commits "$S_COMMITS" --argjson lag "$S_LAG" --argjson behind "$S_BEHIND" \
     --argjson unpublished "$S_UNPUBLISHED" --arg merged "$S_MERGED" --arg pr "$S_PR" \
     --arg bookmark "$S_BOOKMARK" --arg at_base "$S_AT_BASE" --arg unsupported "$S_UNSUPPORTED" --arg error "$S_ERROR" \
     '{key: $key, repo: $repo, kind: $kind, vcs: $vcs, base: $base, present: ($present == "yes"),
       workspace: ($workspace == "yes"), stale: ($stale == "yes"),
-      uncommitted: ($uncommitted == "yes"), commits: $commits, lag: $lag,
+      uncommitted: ($uncommitted == "yes"), commits: $commits, lag: $lag, behind: $behind,
       unpublished: $unpublished, merged: $merged, pr: (if $pr == "" then null else $pr end),
       bookmark: $bookmark, at_base: ($at_base == "yes"),
       unsupported: (if $unsupported == "" then null else $unsupported end),
@@ -1173,10 +1207,11 @@ member_state_line() {
     printf '%smissing directory (workspace %s); run '\''%s prune'\''\n' "$line" "$S_WORKSPACE" "$SCRIPT_NAME"
     return
   fi
-  line+="commits=$S_COMMITS lag=$S_LAG uncommitted=$S_UNCOMMITTED unpublished=$S_UNPUBLISHED merged=$S_MERGED bookmark=$S_BOOKMARK"
+  line+="commits=$S_COMMITS lag=$S_LAG behind=$S_BEHIND uncommitted=$S_UNCOMMITTED unpublished=$S_UNPUBLISHED merged=$S_MERGED bookmark=$S_BOOKMARK"
   [ "$S_STALE" = no ] || line+=" STALE"
   [ -z "$S_PR" ] || line+=" pr=$S_PR"
-  [ -z "$S_UNSUPPORTED" ] || line+=" UNSUPPORTED($S_UNSUPPORTED)"
+  # A clone member is the working form of an unsupported repository.
+  [ -z "$S_UNSUPPORTED" ] || [ "$S_KIND" = clone ] || line+=" UNSUPPORTED($S_UNSUPPORTED)"
   printf '%s\n' "$line"
 }
 
@@ -1248,9 +1283,14 @@ git_branch_commit() {
 # nothing when it does not exist; return 1 when the lookup fails or the
 # bookmark is conflicted.
 jj_bookmark_commit() {
-  local out
+  local out err rc=0
+  # jj warns about a name that matches no bookmark, the normal case here.
+  err=$(mktemp) || return 1
   out=$(jjq "$1" bookmark list "exact:$2" \
-    -T 'if(!remote, if(conflict, "conflict", if(normal_target, normal_target.commit_id(), "")) ++ "\n")') || return 1
+    -T 'if(!remote, if(conflict, "conflict", if(normal_target, normal_target.commit_id(), "")) ++ "\n")' 2>"$err") || rc=$?
+  grep -v '^Warning: No matching bookmarks for names: ' "$err" >&2 || true
+  rm -f -- "$err"
+  [ "$rc" -eq 0 ] || return 1
   out=$(printf '%s\n' "$out" | grep -v '^$') || out=''
   case "$out" in
     *conflict*|*$'\n'*) return 1 ;;
@@ -1289,6 +1329,19 @@ git_wip_commit() {
     git -C "$dir" commit-tree "$wtree" "${parents[@]}" -m "$SCRIPT_NAME remove $key: uncommitted work"
 }
 
+# described_copy <dir> <commit> <message>: print a commit with the tree,
+# parents, authors, and dates of <commit>, and the description <message>.
+# The same commit gives the same copy; <dir> changes only by a new object.
+described_copy() {
+  local dir=$1 commit=$2 msg=$3 p
+  local -a f=() pargs=()
+  mapfile -t f < <(git -C "$dir" show -s --format='%an%n%ae%n%aD%n%cn%n%ce%n%cD%n%T%n%P' "$commit")
+  [ "${#f[@]}" -ge 7 ] && [ -n "${f[6]}" ] || return 1
+  for p in ${f[7]:-}; do pargs+=(-p "$p"); done
+  GIT_AUTHOR_NAME=${f[0]} GIT_AUTHOR_EMAIL=${f[1]} GIT_AUTHOR_DATE=${f[2]} \
+    GIT_COMMITTER_NAME=${f[3]} GIT_COMMITTER_EMAIL=${f[4]} GIT_COMMITTER_DATE=${f[5]} \
+    git -C "$dir" commit-tree "${f[6]}" "${pargs[@]}" -m "$msg"
+}
 keep_clone() { warn "$1: keeping the clone $2: $3"; }
 
 # clone_inspect <key> <repo>: inspect a clone member before its removal.
@@ -1380,7 +1433,7 @@ clone_inspect() {
 # describes. Returns 1, after a warning, when the clone must stay.
 clone_fetch_back() {
   local key=$1 r=$2 force=$3
-  local repo dest dir vcs dirty k_commit c_commit c_git c_wip wip='' out rc
+  local repo dest dir vcs dirty k_commit c_commit c_git c_wip wip='' out rc described
   repo=$(repo_dir "$r")
   dest=$(member_dir "$key" "$r")
   dir="$ROOT/$dest"
@@ -1416,7 +1469,19 @@ clone_fetch_back() {
   # 1. With --force, the work goes to <key>-wip, also when <key> diverges.
   if [ "$CI_WORK" = yes ]; then
     if [ "$vcs" = jj ] && [ "$dirty" = yes ]; then
-      wip=$(jj_commit "$dir" @)
+      wip=$(jj_commit "$dir" @) &&
+        described=$(jjq "$dir" log --no-graph -r @ -T 'if(conflict, "conflict", if(description, "yes"))') &&
+        if [ -z "$described" ]; then
+          # A working-copy commit without a description: a copy with one.
+          # A conflicted commit stays as it is: a Git copy would lose the
+          # jj conflict data.
+          if [ "$DRY_RUN" = false ]; then
+            wip=$(described_copy "$dir" "$wip" "$SCRIPT_NAME remove $key: uncommitted work")
+          else
+            info "[DRY-RUN] copy the working-copy commit of $dest with the description '$SCRIPT_NAME remove $key: uncommitted work'"
+            wip=HEAD
+          fi
+        fi
     elif [ "$vcs" = jj ]; then
       wip=$(jj_commit "$dir" @-)
     elif [ "$dirty" = no ]; then
@@ -1778,6 +1843,195 @@ cmd_bookmark() {
 }
 
 # ---------------------------------------------------------------------------
+# sync
+
+# sync_base_ref <dir> <vcs> <base>: print '<remote> <branch>', the remote
+# branch that base <base> follows: the branch of a <branch>@<remote> base,
+# or the branch of trunk() for the base trunk(); nothing for another base.
+sync_base_ref() {
+  local dir=$1 vcs=$2 base=$3 value='' tref
+  local re='^([A-Za-z0-9._/-]+)@([A-Za-z0-9._-]+)$'
+  if [[ $base =~ $re ]]; then
+    printf '%s %s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  [ "$base" = 'trunk()' ] || return 0
+  if [ "$vcs" = jj ]; then
+    value=$(jjq "$dir" config get 'revset-aliases."trunk()"' 2>/dev/null) || value=''
+  fi
+  if [[ $value =~ $re ]]; then
+    printf '%s %s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+  elif tref=$(git_trunk_ref "$dir"); then
+    printf 'upstream %s\n' "${tref#upstream/}"
+  fi
+}
+
+# jj_fetch_remotes <dir>: print the remotes of the git.fetch setting of the
+# jj repository <dir>, one per line; nothing when it is not set.
+jj_fetch_remotes() {
+  local value
+  # One JSON value per config level; the last level wins.
+  value=$(jjq "$1" config list git.fetch -T 'json(value) ++ "\n"' 2>/dev/null | tail -n 1) || return 0
+  [ -n "$value" ] || return 0
+  printf '%s\n' "$value" | jq -r 'if type == "array" then .[] else . end'
+}
+
+# sync_fetch_jj <dir> <remote> <branch>...: fetch the branches ('*': all)
+# from <remote> into the jj repository <dir>.
+# Commits that become unreachable stay, so no commit is rebased.
+sync_fetch_jj() {
+  local dir=$1 remote=$2 b
+  shift 2
+  local -a args=()
+  for b in "$@"; do
+    # '*' is all branches, also those that a fetch-bookmarks setting omits.
+    if [ "$b" = '*' ]; then args=(--branch '*'); break; fi
+    args+=(--branch "exact:$b")
+  done
+  run_quiet "${JJ[@]}" -R "$dir" --ignore-working-copy --config git.abandon-unreachable-commits=false \
+    git fetch --remote "$remote" "${args[@]}"
+}
+
+# sync [<key>...]: fetch for every member of the sets, all sets without a
+# key; returns 1 when a fetch fails or a member cannot be fetched.
+cmd_sync() {
+  local k r dir vcs base ref phys fd rc=0 fetched_count=0 out what rem
+  local -a keys=() members=() order=() branches=() remotes=() wanted=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -n|--dry-run) DRY_RUN=true ;;
+      -*) usage_error "unknown option $1" ;;
+      *) keys+=("$1") ;;
+    esac
+    shift
+  done
+  [ "${#keys[@]}" -gt 0 ] || mapfile -t keys < <(all_keys)
+  for k in "${keys[@]}"; do
+    validate_key "$k"
+    manifest_require "$k"
+  done
+  # Lock every set before the first fetch; the locks stay until the script
+  # ends. Two descriptors of one lock file would block each other.
+  declare -A locked=() t_vcs=() t_label=() t_remotes=() t_need=() t_br=()
+  if [ "$DRY_RUN" = false ]; then
+    for k in "${keys[@]}"; do
+      [ -z "${locked[$k]:-}" ] || continue
+      locked[$k]=1
+      exec {fd}>"$(set_dir "$k")/.lock"
+      flock -n "$fd" || refuse "another $SCRIPT_NAME run holds worktree set '$k'; nothing was fetched"
+    done
+  fi
+
+  # One fetch target per repository directory: a clone, or a canonical
+  # checkout that linked members of several sets can share. Per remote,
+  # t_br holds the branches to fetch; '*' means all of them.
+  for k in "${keys[@]}"; do
+    # 'input' fails on an empty file; a manifest needs a repos object.
+    out=$(jq -rn 'input | if (.repos | type) == "object" then .repos | keys[] else error("no repos object") end' \
+      "$(manifest_path "$k")" 2>&1) ||
+      { warn "$k: unable to read $(manifest_path "$k") ($out); not fetched"; rc=$EXIT_REFUSED; continue; }
+    mapfile -t members <<<"$out"
+    for r in "${members[@]}"; do
+      [ -n "$r" ] || continue
+      if ! [[ $r =~ $REPO_NAME_RE ]]; then
+        warn "$k/$r: invalid repository name in the manifest; not fetched"; rc=$EXIT_REFUSED; continue
+      fi
+      if ! member_query_context "$k" "$r"; then
+        warn "$k/$r: unknown member kind '$Q_KIND'; not fetched"; rc=$EXIT_REFUSED; continue
+      fi
+      dir=$Q_REPO
+      if [ "$Q_KIND" = clone ]; then
+        vcs=$(manifest_get "$k" "$r" vcs)
+        if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+          warn "$k/$r: the clone $dir is gone; not fetched"; rc=$EXIT_REFUSED; continue
+        fi
+        # A symbolic link could lead the fetch into another repository.
+        phys=$(CDPATH='' cd -- "$dir" 2>/dev/null && pwd -P) || phys=''
+        if [ "$phys" != "$ROOT/$dir" ]; then
+          warn "$k/$r: $dir is not a plain directory under $(set_dir "$k"); not fetched"; rc=$EXIT_REFUSED; continue
+        fi
+        if [ ! -d "$dir/.git" ]; then
+          warn "$k/$r: the clone $dir has no .git directory; not fetched"; rc=$EXIT_REFUSED; continue
+        fi
+      else
+        vcs=$(repo_vcs "$r")
+        if [ ! -e "$dir/.git" ]; then
+          warn "$k/$r: $dir is missing; not fetched"; rc=$EXIT_REFUSED; continue
+        fi
+      fi
+      case "$vcs" in
+        jj|git) ;;
+        *) warn "$k/$r: unknown vcs '$vcs' in the manifest; not fetched"; rc=$EXIT_REFUSED; continue ;;
+      esac
+      if [ -z "${t_vcs[$dir]:-}" ]; then
+        order+=("$dir"); t_vcs[$dir]=$vcs; t_label[$dir]="$k/$r"
+      else
+        t_label[$dir]+=", $k/$r"
+      fi
+      # Remotes: a jj clone takes those of its git.fetch setting when it has
+      # one; else upstream and origin. upstream is required.
+      wanted=()
+      [ "$Q_KIND" != clone ] || [ "$vcs" != jj ] || mapfile -t wanted < <(jj_fetch_remotes "$dir")
+      [ "${#wanted[@]}" -gt 0 ] || wanted=(upstream origin)
+      t_need[$dir]+=upstream$'\n'
+      for rem in "${wanted[@]}"; do
+        t_remotes[$dir]+="$rem"$'\n'
+        if [ "$vcs" = git ] || { [ "$Q_KIND" = clone ] && [ "$rem" != origin ]; }; then
+          t_br["$dir $rem"]+='*'$'\n'
+        elif [ "$rem" = origin ]; then
+          t_br["$dir $rem"]+="$k"$'\n'
+        fi
+      done
+      # The remote branch of the base, for behind; required.
+      base=$(manifest_get "$k" "$r" base)
+      ref=$(sync_base_ref "$dir" "$vcs" "$base")
+      if [ -z "$ref" ]; then
+        warn "$k/$r: sync cannot fetch base '$base' (only trunk() and <branch>@<remote> bases); behind can stay old"
+        rc=$EXIT_REFUSED
+      else
+        t_remotes[$dir]+="${ref%% *}"$'\n'
+        t_need[$dir]+="${ref%% *}"$'\n'
+        t_br["$dir ${ref%% *}"]+="${ref#* }"$'\n'
+      fi
+    done
+  done
+
+  # A jj fetch in a canonical checkout takes only the branches that its
+  # members need, because the other branches can belong to other tickets
+  # (repo/AGENTS.md). A Git fetch moves no local branch, so it takes all.
+  for dir in "${order[@]}"; do
+    mapfile -t remotes < <(printf '%s' "${t_need[$dir]}" | awk 'NF && !seen[$0]++')
+    for rem in "${remotes[@]}"; do
+      if ! git -C "$dir" remote get-url "$rem" >/dev/null 2>&1; then
+        warn "${t_label[$dir]}: $dir has no remote $rem; not fetched"; rc=$EXIT_REFUSED
+      fi
+    done
+    mapfile -t remotes < <(printf '%s' "${t_remotes[$dir]}" | awk 'NF && !seen[$0]++')
+    what=''
+    for rem in "${remotes[@]}"; do
+      # A missing required remote is reported above.
+      git -C "$dir" remote get-url "$rem" >/dev/null 2>&1 || continue
+      mapfile -t branches < <(printf '%s' "${t_br["$dir $rem"]:-}" | awk 'NF && !seen[$0]++')
+      if [ "${#branches[@]}" -eq 0 ]; then continue; fi
+      if [ "${t_vcs[$dir]}" = git ]; then
+        run_quiet git -C "$dir" fetch --quiet "$rem"
+      else
+        sync_fetch_jj "$dir" "$rem" "${branches[@]}"
+      fi || { warn "${t_label[$dir]}: the fetch of $rem failed in $dir"; rc=$EXIT_REFUSED; continue; }
+      what+=" $rem"
+    done
+    if [ -n "$what" ]; then
+      fetched_count=$((fetched_count + 1))
+      [ "$DRY_RUN" = true ] || info "${t_label[$dir]}: fetched$what in $dir"
+    fi
+  done
+  if [ "$DRY_RUN" = false ]; then
+    info "Fetched $fetched_count repositories; nothing was rebased. Read 'behind' in '$SCRIPT_NAME status', and rebase inside each member."
+  fi
+  return "$rc"
+}
+
+# ---------------------------------------------------------------------------
 # prune
 
 cmd_prune() {
@@ -1964,6 +2218,7 @@ main() {
     list) cmd_list "$@" ;;
     status) cmd_status "$@" ;;
     bookmark) cmd_bookmark "$@" ;;
+    sync) cmd_sync "$@" ;;
     path) cmd_path "$@" ;;
     prune) cmd_prune "$@" ;;
     repos) cmd_repos "$@" ;;

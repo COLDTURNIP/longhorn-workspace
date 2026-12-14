@@ -40,7 +40,8 @@ still breaks its Makefile builds from a linked member
 (longhorn/longhorn#14427), so it joins as a clone member (`kind=clone`),
 unless its canonical checkout uses Git alternates.
 A clone member fetches by itself: the fetches of `repo/<name>` do not reach
-it, and you rebase it by hand inside the member. `prune` does not support
+it. Fetch it with `sync <key>` (or inside the member), and rebase it by hand
+inside the member. `prune` does not support
 clone members yet: it keeps a set with a clone member as it is, also its
 linked members.
 
@@ -89,18 +90,43 @@ member:
 | `uncommitted` | the working-copy commit has changes | commit them |
 | `lag` | commits the branch does not point to yet | `worktree.sh bookmark <key>` |
 | `commits` | commits on the branch beyond its base | none |
+| `behind` | commits of the base that the branch does not contain, from the refs of the repository that holds the branch (the clone, or `repo/<name>`) at the last fetch | rebase inside the member when the work needs them |
 | `unpublished` | non-empty commits not on `origin/<key>` | push, or decide with the user |
 | `at_base` | the branch still points at the commit it started from | none |
 | `merged` | `upstream` (an upstream branch contains the commits), `pr` (merged PR, needs `--remote`), `no` | remove the set when the ticket is done |
 | `STALE` | another workspace rewrote this one's commit | `jj workspace update-stale` inside the member |
 
-Use `--remote` before deciding that work is merged: GitHub rebase and squash
-merges rewrite commits, so only the PR lookup sees them.
+`status` does not fetch: `behind` and `merged` use the refs of the last
+fetch. Before deciding that work is merged, run `sync <key>`, then
+`status <key> --remote`: a clone member does not see the fetches of
+`repo/<name>`, and GitHub rebase and squash merges rewrite commits, so only
+the PR lookup sees them.
+
+## Sync
+
+```bash
+bash scripts/worktree.sh sync [<key>...] [-n]
+```
+
+`sync` fetches for the members of the sets; without a key, it fetches for
+all sets. A clone member fetches all of `upstream` and its `<key>` from
+`origin` (a jj clone: the remotes of its `git.fetch` setting, when set).
+The `repo/<name>` of linked members fetches once per run. For jj, it takes
+only the remote branches of the bases and the `<key>` branches from
+`origin`, because its other branches can belong to other tickets.
+`sync` runs no rebase, and its jj fetches keep the commits that become
+unreachable, so no work moves to a new commit. A tracked local bookmark
+can move with its remote bookmark, as in any `jj git fetch`.
+
+`sync` takes the lock of each set and refuses before the first fetch when
+another command holds one. When a fetch fails, or a member cannot be
+fetched, `sync` shows the failure, runs the other fetches, and exits 1.
+Done when it exits 0; then read `behind` in `status`.
 
 ## 6. Remove the set
 
 Remove a set when the user asks or the ticket's PRs are merged. Run
-`status <key> --remote` first, then:
+`sync <key>` and `status <key> --remote` first, then:
 
 ```bash
 bash scripts/worktree.sh remove <key> [--delete-bookmarks] [--archive]

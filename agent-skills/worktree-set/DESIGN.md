@@ -165,7 +165,8 @@ reconciles them.
   `base_commit` comes from the clone. On a mid-way failure the manifest
   lists exactly the members that exist. `-n` prints every step.
 - `status` fields: `kind` (from the manifest), `uncommitted` (`"<key>"@` non-empty), `commits`
-  (`base..<key>`), `lag` (`<key>.."<key>"@-`), `unpublished`
+  (`base..<key>`), `lag` (`<key>.."<key>"@-`), `behind` (`<key>..base`,
+  0 when `<key>` is missing), `unpublished`
   (`(base.."<key>"@) ~ empty() ~ ::remote_bookmarks(exact:"<key>", exact:"origin")`),
   `at_base` (bookmark still at `base_commit`), `merged` (`upstream` when an
   upstream remote branch contains the bookmark, independent of the base
@@ -173,7 +174,42 @@ reconciles them.
   with `--remote`), `bookmark`, `stale`, and `unsupported`. A failed query
   becomes an `error` so that guards fail closed. For a clone member the
   queries run in the clone, with `@` instead of `"<key>"@`, because its jj
-  workspace is `default`; its refs are as new as its last fetch.
+  workspace is `default`; its refs are as new as its last fetch. `status`
+  does not fetch, so `behind` and `merged` use the refs of the last fetch
+  of the repository that holds the branch. The text output shows the
+  `UNSUPPORTED(...)` reason only for a linked member: for a clone member
+  it is the expected state, and `status --json` keeps `unsupported` for
+  every member.
+- `sync [<key>...]` (every set without a key) takes the lock of each set
+  before the first fetch, and refuses when one is busy. Then it fetches
+  each clone member in the clone, and each distinct canonical checkout of
+  the linked members once per run; the canonical checkout of a clone
+  member is not fetched. A canonical jj checkout is shared with other
+  tickets, so it fetches only the branches that the members need
+  (repo/AGENTS.md): the remote branch of each base (the branch of a
+  `<branch>@<remote>` base, or the branch of `trunk()` for the base
+  `trunk()`), and from `origin` the `<key>` of each set. For another
+  base, `sync` cannot know the branch: it says so and exits 1. A jj clone fetches the remotes of its `git.fetch` setting
+  when it has one, else `upstream` and `origin`: all branches of each
+  remote (`--branch '*'`, also those that a `fetch-bookmarks` setting
+  omits), for `merged`, but only its `<key>` from `origin`. A clone also fetches the
+  remote branch of its base. `upstream` and the remote of the base are
+  required: when one is missing, the command exits 1. Every jj fetch of `sync`
+  sets `git.abandon-unreachable-commits=false`: a rewritten remote branch
+  then does not abandon its old commits, and jj does not rebase the work
+  on them. A Git fetch moves no local branch, so Git fetches `upstream`,
+  `origin`, and the remote of the base in full. A canonical checkout does
+  not use its `git.fetch` setting: it selects remotes, not branches. A
+  failed fetch, or a member that
+  cannot be fetched (the clone is gone, is not a plain directory, or has
+  no `.git`; an unknown kind or `vcs`; an unreadable manifest), makes the
+  command exit 1 after the other fetches. `sync` runs no rebase and sets
+  no bookmark itself; jj moves a tracked local bookmark with its remote
+  bookmark. `-n` prints the fetches only.
+- Remote fetches in `create`, `add`, and `sync`, and `jj git init` in a
+  new clone, show their output only on failure: a first fetch prints a
+  line for each new branch and tag, and jj warns that the `trunk()` alias
+  of a new clone does not resolve before its first fetch.
 - `prune` reports a set with a clone member and keeps all of its members.
 - `drop`/`remove` inspect every member first, run `update-stale` on stale
   members (jj 0.46 `workspace remove` refuses stale workspaces,
@@ -209,7 +245,13 @@ reconciles them.
      branch, and `base_commit` do not contain. Without `--force`, such work
      keeps the clone. With `--force`, it goes to the local branch
      `<key>-wip` of the canonical checkout, and the script prints that
-     name. jj takes `@`, or `@-` when `@` is empty. A Git-only clone gets a
+     name. jj takes `@`, or `@-` when `@` is empty. For an `@` without a
+     description, it takes a copy of `@` with the description
+     `worktree.sh remove <key>: uncommitted work` (same tree, parents,
+     authors, and dates, so a retry gives the same commit); the clone
+     itself does not change. A conflicted `@` is taken as it is, because
+     a Git copy loses the jj conflict data.
+     A Git-only clone gets a
      commit of all files that Git does not ignore, on top of `HEAD`, made
      with a temporary index. When the index differs from `HEAD`, the commit
      has a second parent with the index, as `git stash` does. These commits
@@ -243,13 +285,17 @@ reconciles them.
   directory and ignores workspaces and worktrees outside `worktree/`.
 - Invariants: files change only under `worktree/<key>/`, repository
   metadata, the jj repo config directory of a clone member, and
-  `ticket/*/worktree-<key>.json` for `--archive`; the only bookmarks touched
-  are `<key>` and, for a forced removal of a clone member, `<key>-wip`
-  (the removal of a clone member also runs `jj git import` in the
-  canonical checkout, which imports every Git ref change there);
-  network access is fetches and read-only `gh`;
-  `add`, `drop`, `remove`, `bookmark`, and `prune --apply` hold `flock` on the
-  set's lock before their checks (`create` right after creating the set).
+  `ticket/*/worktree-<key>.json` for `--archive`; the only bookmarks that
+  the script sets are `<key>` and, for a forced removal of a clone member,
+  `<key>-wip` (the removal of a clone member also runs `jj git import` in
+  the canonical checkout, which imports every Git ref change there); the
+  fetches of `create`, `add`, and `sync` move remote bookmarks, and jj
+  moves a tracked local bookmark with them; `sync` changes nothing else,
+  and its jj fetches abandon no commit;
+  network access is fetches and read-only `gh`; `status` makes no fetch;
+  `add`, `drop`, `remove`, `bookmark`, `sync`, and `prune --apply` hold
+  `flock` on the set's lock before their checks (`create` right after
+  creating the set).
 
 ## 7. Unsupported repositories and clone members
 
@@ -300,8 +346,8 @@ A clone member is made in this order, after all checks:
 
 A failure in these steps deletes the clone and its jj repo config directory
 (only when its name is the clone's `.jj/repo/config-id`), and the manifest
-keeps only the members that exist. A clone member fetches by itself and is
-rebased by hand inside it. Initial entries, from an evaluation of upstream
+keeps only the members that exist. A clone member fetches by itself
+(`sync`, or a fetch inside it) and is rebased by hand inside it. Initial entries, from an evaluation of upstream
 main/master:
 
 | Repo | Reason |

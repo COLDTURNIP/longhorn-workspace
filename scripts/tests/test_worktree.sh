@@ -658,6 +658,9 @@ check "forced clone remove" test "$fw_rc" = 0
 check "forced remove prints the wip branch" grep -q 'saved as branch 162-fw-wip in repo/longhorn-manager' <<<"$fw_out"
 check "wip branch holds the uncommitted work" test "$(git -C "$LM" show 162-fw-wip:wip.txt)" = wip
 check "wip branch is a jj bookmark" test -n "$(jjq longhorn-manager bookmark list 162-fw-wip)"
+lacks() { ! grep -qF -- "$1" <<<"$2"; }
+check "wip branch names its origin" test "$(git -C "$LM" log -1 --format=%s 162-fw-wip)" = "worktree.sh remove 162-fw: uncommitted work"
+check "forced remove prints no bookmark warning" lacks 'No matching bookmarks' "$fw_out"
 check "forced remove fetched the branch back" test "$(git -C "$LM" show 162-fw:fw.txt)" = fw.txt
 check "forced clone directory gone" test ! -e "$FW"
 jjq longhorn-manager bookmark forget 162-fw 162-fw-wip >/dev/null
@@ -845,6 +848,180 @@ check "dangling clone symlink keeps the manifest entry" test "$(manifest 171-sl 
 rm "$SL"
 mv "$TEMP/sl-aside" "$SL"
 check "remove 171-sl" test "$(rc_of wt remove 171-sl --force)" = 0
+
+# --- sync and behind -------------------------------------------------------------
+sy_out=$(wt create 180-sy foo plain longhorn-manager cli 2>&1) && sy_rc=0 || sy_rc=$?
+check "create 180-sy" test "$sy_rc" = 0
+check "clone create prints no fetch lines" lacks '[new]' "$sy_out"
+check "clone create prints no trunk() warning" lacks 'Failed to resolve' "$sy_out"
+check "create 181-sy" test "$(rc_of wt create 181-sy foo bar)" = 0
+behind_counts() { wt status "$1" --json | jq -r 'map("\(.repo)=\(.behind)") | join(",")'; }
+check "fresh behind" test "$(behind_counts 180-sy)" = "cli=0,foo=0,longhorn-manager=0,plain=0"
+check "status json has behind for every member" test "$(wt status --json | jq 'all(.[]; has("behind"))')" = true
+sy_line=$(wt status 180-sy 2>/dev/null | grep '^180-sy/longhorn-manager: ')
+check "clone status text has behind" grep -q 'kind=clone commits=0 lag=0 behind=0 ' <<<"$sy_line"
+check "clone status text has no UNSUPPORTED suffix" lacks 'UNSUPPORTED' "$sy_line"
+for n in foo plain longhorn-manager cli; do
+  commit_file "$TEMP/seed-$n" README "sync-$n" "feat: trunk moves for sync"
+  git -C "$TEMP/seed-$n" push -q "$TEMP/up-$n.git" master
+done
+commit_file "$TEMP/seed-bar" README sync-bar "feat: trunk moves for sync"
+git -C "$TEMP/seed-bar" push -q "$TEMP/up-bar.git" main
+check "status alone does not fetch" test "$(behind_counts 180-sy)" = "cli=0,foo=0,longhorn-manager=0,plain=0"
+
+# The lock of one set refuses the whole sync before the first fetch.
+exec 8>"$W/worktree/180-sy/.lock"
+flock -n 8
+busy_out=$(wt sync 181-sy 180-sy 2>&1) && busy_rc=0 || busy_rc=$?
+exec 8>&-
+check "sync refuses a busy set" test "$busy_rc" = 1
+check "busy sync fetches nothing" lacks 'git fetch' "$busy_out"
+check "busy sync leaves behind unchanged" test "$(behind_counts 181-sy)" = "bar=0,foo=0"
+check "sync of an unknown set refused" test "$(rc_of wt sync 199-nope)" = 1
+check "sync of an invalid key is a usage error" test "$(rc_of wt sync Bad-Key)" = 2
+check "sync with an unknown option is a usage error" test "$(rc_of wt sync 180-sy --bogus)" = 2
+dry_sy=$(wt sync 180-sy -n 2>&1) && dry_sy_rc=0 || dry_sy_rc=$?
+check "dry-run sync" test "$dry_sy_rc" = 0
+check "dry-run sync plans the clone fetch" grep -q 'DRY-RUN.* -R worktree/180-sy/longhorn-manager .*git fetch --remote upstream --branch \*$' <<<"$dry_sy"
+check "dry-run sync reports no fetch as done" lacks ': fetched' "$dry_sy"
+check "dry-run sync fetches nothing" test "$(behind_counts 180-sy)" = "cli=0,foo=0,longhorn-manager=0,plain=0"
+
+sync_out=$(wt sync 180-sy 181-sy 2>&1) && sync_rc=0 || sync_rc=$?
+check "sync 180-sy 181-sy" test "$sync_rc" = 0
+check "sync fetches a shared canonical checkout once" test "$(grep -c 'EXEC.* -R repo/foo .*git fetch --remote upstream' <<<"$sync_out")" = 1
+check "shared canonical fetch takes only the base branch" grep -q 'EXEC.* -R repo/foo .*git fetch --remote upstream --branch exact:master$' <<<"$sync_out"
+check "shared canonical fetch takes the key of each set" grep -q 'EXEC.* -R repo/foo .*git fetch --remote origin --branch exact:180-sy --branch exact:181-sy$' <<<"$sync_out"
+check "sync names both sets of a shared checkout" grep -q '180-sy/foo, 181-sy/foo: fetched upstream origin in repo/foo' <<<"$sync_out"
+check "sync keeps unreachable commits" grep -q 'EXEC.* -R repo/foo .*git.abandon-unreachable-commits=false git fetch' <<<"$sync_out"
+check "sync fetches all of upstream in a clone" grep -q 'EXEC.* -R worktree/180-sy/longhorn-manager .*git fetch --remote upstream --branch \*$' <<<"$sync_out"
+check "sync fetches the key from origin in a clone" grep -q 'EXEC.* -R worktree/180-sy/longhorn-manager .*git fetch --remote origin --branch exact:180-sy$' <<<"$sync_out"
+check "sync leaves the canonical checkout of a clone member" lacks '-R repo/longhorn-manager' "$sync_out"
+check "sync fetches a Git-only clone in the clone" grep -q 'EXEC. git -C worktree/180-sy/cli fetch --quiet upstream' <<<"$sync_out"
+check "sync fetches a Git-only canonical checkout" grep -q 'EXEC. git -C repo/plain fetch --quiet origin' <<<"$sync_out"
+check "sync fetches the trunk branch of a canonical checkout" grep -q 'EXEC.* -R repo/bar .*git fetch --remote upstream --branch exact:main$' <<<"$sync_out"
+check "sync prints no fetch lines" lacks '[new]' "$sync_out"
+check "behind after sync" test "$(behind_counts 180-sy)" = "cli=1,foo=1,longhorn-manager=1,plain=1"
+check "behind after sync in the second set" test "$(behind_counts 181-sy)" = "bar=1,foo=1"
+check "sync moves no member branch" test "$(wt status 180-sy --json | jq 'all(.[]; .at_base and .commits == 0)')" = true
+check "clone bookmark stays at its base commit" test "$(cjq "$W/worktree/180-sy/longhorn-manager" log --no-graph -r 'bookmarks(exact:"180-sy")' -T commit_id)" = "$(manifest 180-sy '.repos["longhorn-manager"].base_commit')"
+check "status text shows behind" grep -q '^180-sy/longhorn-manager: kind=clone commits=0 lag=0 behind=1 ' <<<"$(wt status 180-sy 2>/dev/null)"
+git -C "$W/worktree/180-sy/plain" merge -q --ff-only upstream/master
+check "a branch that holds the new base is not behind" test "$(st 180-sy plain '[.behind, .at_base] | map(tostring) | join(",")')" = "0,false"
+clone_commit "$W/worktree/181-sy/bar" sy.txt "feat: sy work"
+wt bookmark 181-sy bar >/dev/null 2>&1
+check "behind counts base commits beside the work" test "$(st 181-sy bar '[.commits, .behind] | map(tostring) | join(",")')" = "1,1"
+
+# A base on origin (a stacked parent) is fetched from origin.
+seed="$TEMP/seed-foo"
+git -C "$seed" push -q "$TEMP/fork-foo.git" master:refs/heads/184-par
+jjq foo git fetch --remote origin --branch exact:184-par >/dev/null
+check "create 184-st on an origin base" test "$(rc_of wt create 184-st foo --base 184-par@origin)" = 0
+git -C "$seed" checkout -q -b 184-par
+commit_file "$seed" par.txt par "feat: the parent moves on"
+git -C "$seed" push -q "$TEMP/fork-foo.git" 184-par
+git -C "$seed" checkout -q master
+check "origin base: status alone does not fetch" test "$(st 184-st foo .behind)" = 0
+st_out=$(wt sync 184-st 2>&1) && st_rc=0 || st_rc=$?
+check "sync 184-st" test "$st_rc" = 0
+check "sync fetches the origin base branch" grep -q 'EXEC.* -R repo/foo .*git fetch --remote origin --branch exact:184-st --branch exact:184-par$' <<<"$st_out"
+check "origin base: behind after sync" test "$(st 184-st foo .behind)" = 1
+check "remove 184-st" test "$(rc_of wt remove 184-st --delete-bookmarks)" = 0
+
+# A manifest without a repos object is a failure, also an empty file.
+mkdir -p "$W/worktree/185-em"
+: >"$W/worktree/185-em/worktree.json"
+check "sync of an empty manifest fails" test "$(rc_of wt sync 185-em)" = 1
+echo '{"key": "185-em"}' >"$W/worktree/185-em/worktree.json"
+check "sync of a manifest without repos fails" test "$(rc_of wt sync 185-em)" = 1
+rm -r "$W/worktree/185-em"
+
+# A jj clone fetches the remotes of its git.fetch setting; upstream is
+# required.
+cjq "$W/worktree/180-sy/longhorn-manager" config set --repo git.fetch "['upstream']"
+gf_out=$(wt sync 180-sy 2>&1) && gf_rc=0 || gf_rc=$?
+cjq "$W/worktree/180-sy/longhorn-manager" config set --repo git.fetch '["upstream","origin"]'
+check "sync with a clone git.fetch setting" test "$gf_rc" = 0
+check "clone git.fetch setting drops origin" lacks '-R worktree/180-sy/longhorn-manager --ignore-working-copy --config git.abandon-unreachable-commits=false git fetch --remote origin' "$gf_out"
+check "clone git.fetch setting keeps upstream" grep -q 'EXEC.* -R worktree/180-sy/longhorn-manager .*git fetch --remote upstream --branch \*$' <<<"$gf_out"
+git -C "$W/worktree/180-sy/cli" remote rename upstream up2
+nu_out=$(wt sync 180-sy 2>&1) && nu_rc=0 || nu_rc=$?
+git -C "$W/worktree/180-sy/cli" remote rename up2 upstream
+check "sync without an upstream remote fails" test "$nu_rc" = 1
+check "sync names the missing upstream remote" grep -q '180-sy/cli: worktree/180-sy/cli has no remote upstream' <<<"$nu_out"
+SYC="$W/worktree/180-sy/longhorn-manager"
+cjq "$SYC" config set --repo git.fetch '["origin"]'
+# A base on origin, so that neither git.fetch nor the base names upstream.
+m180="$W/worktree/180-sy/worktree.json"
+cp "$m180" "$TEMP/m180"
+jq '.repos["longhorn-manager"].base = "180-sy@origin"' "$TEMP/m180" >"$m180"
+git -C "$SYC" remote rename upstream up2
+nj_out=$(wt sync 180-sy 2>&1) && nj_rc=0 || nj_rc=$?
+git -C "$SYC" remote rename up2 upstream
+cp "$TEMP/m180" "$m180"
+cjq "$SYC" config set --repo git.fetch '["upstream","origin"]'
+check "upstream is required also when git.fetch omits it" test "$nj_rc" = 1
+check "sync names the missing upstream remote of a jj clone" grep -q '180-sy/longhorn-manager: worktree/180-sy/longhorn-manager has no remote upstream' <<<"$nj_out"
+
+# A base that sync cannot map to a remote branch is reported.
+check "create 186-cb" test "$(rc_of wt create 186-cb foo --base '"master"@upstream')" = 0
+cb_out=$(wt sync 186-cb 2>&1) && cb_rc=0 || cb_rc=$?
+check "sync with an unmapped base exits 1" test "$cb_rc" = 1
+check "sync names the unmapped base" grep -q "186-cb/foo: sync cannot fetch base" <<<"$cb_out"
+check "remove 186-cb" test "$(rc_of wt remove 186-cb --delete-bookmarks)" = 0
+
+# A failed fetch is shown, and the other fetches still run.
+bar_up=$(git -C "$W/repo/bar" remote get-url upstream)
+git -C "$W/repo/bar" remote set-url upstream "$TEMP/missing-bar.git"
+fail_out=$(wt sync 181-sy 2>&1) && fail_rc=0 || fail_rc=$?
+git -C "$W/repo/bar" remote set-url upstream "$bar_up"
+check "sync with a failed fetch exits 1" test "$fail_rc" = 1
+check "sync names the failed fetch" grep -q '181-sy/bar: the fetch of upstream failed in repo/bar' <<<"$fail_out"
+check "sync shows the output of a failed fetch" grep -q 'missing-bar' <<<"$fail_out"
+check "sync runs the other fetches after a failure" grep -q '181-sy/foo: fetched upstream origin in repo/foo' <<<"$fail_out"
+
+# A rewritten branch on origin does not rebase the work on its old commit.
+check "create 182-rw" test "$(rc_of wt create 182-rw foo)" = 0
+RW="$W/worktree/182-rw/foo"
+clone_commit "$RW" rw.txt "feat: rw work"
+wt bookmark 182-rw >/dev/null 2>&1
+jj --no-pager -R "$RW" git push --remote origin --bookmark 182-rw >/dev/null 2>&1
+rw_old=$(jjq foo log --no-graph -r 'bookmarks(exact:"182-rw")' -T commit_id)
+echo rwwip >"$RW/rwwip.txt"
+jj --no-pager -R "$RW" status >/dev/null 2>&1
+git clone -q -b 182-rw "$TEMP/fork-foo.git" "$TEMP/rw-fork"
+git -C "$TEMP/rw-fork" commit -q --amend -m "feat: rw work, rewritten"
+git -C "$TEMP/rw-fork" push -q -f origin 182-rw
+check "sync 182-rw" test "$(rc_of wt sync 182-rw)" = 0
+check "rewritten origin branch fetched" test "$(jjq foo log --no-graph -r '182-rw@origin' -T 'description.first_line()')" = "feat: rw work, rewritten"
+check "work on the old commit is not rebased" test "$(jjq foo log --no-graph -r '"182-rw"@-' -T commit_id)" = "$rw_old"
+check "remove 182-rw" test "$(rc_of wt remove 182-rw --force)" = 0
+jjq foo bookmark forget 182-rw >/dev/null
+
+all_out=$(wt sync 2>&1) && all_rc=0 || all_rc=$?
+check "sync without a key" test "$all_rc" = 0
+check "sync without a key fetches other sets too" grep -q 'EXEC.* -R worktree/140-cl/longhorn-manager .*git fetch --remote upstream --branch \*$' <<<"$all_out"
+
+# A forced removal keeps the description of a working-copy commit.
+SY="$W/worktree/180-sy/longhorn-manager"
+echo described >"$SY/described.txt"
+jj --no-pager -R "$SY" describe -m "feat: described wip" >/dev/null 2>&1
+check "remove 180-sy" test "$(rc_of wt remove 180-sy --force)" = 0
+check "wip branch keeps a description" test "$(git -C "$LM" log -1 --format=%s 180-sy-wip)" = "feat: described wip"
+jjq longhorn-manager bookmark forget 180-sy 180-sy-wip >/dev/null
+
+# A conflicted working-copy commit goes to <key>-wip as it is.
+check "create 183-cf" test "$(rc_of wt create 183-cf longhorn-manager)" = 0
+CF="$W/worktree/183-cf/longhorn-manager"
+jj --no-pager -R "$CF" new @- -m "feat: cf side" >/dev/null 2>&1
+echo side >"$CF/cf.txt"
+cf_side=$(jj --no-pager -R "$CF" log --no-graph -r @ -T commit_id 2>/dev/null)
+jj --no-pager -R "$CF" new @- >/dev/null 2>&1
+echo mine >"$CF/cf.txt"
+jj --no-pager -R "$CF" rebase -r @ -o "$cf_side" >/dev/null 2>&1
+check "clone working copy is conflicted" test "$(cjq "$CF" log --no-graph -r @ -T conflict)" = true
+check "remove 183-cf" test "$(rc_of wt remove 183-cf --force)" = 0
+check "conflicted wip keeps the jj conflict" test "$(jjq longhorn-manager log --no-graph -r 'bookmarks(exact:"183-cf-wip")' -T conflict)" = true
+jjq longhorn-manager bookmark forget 183-cf 183-cf-wip >/dev/null
 
 # Cleanup: remove the sets that are left, then check that no jj repo config
 # directory of their clone members is left.

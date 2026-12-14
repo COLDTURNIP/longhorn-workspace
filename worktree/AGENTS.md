@@ -38,9 +38,13 @@ directory, and its own jj repository when the repository uses jj (`vcs` in
   directory (the `.git` of a linked member is a file).
 - A clone member fetches by itself. A fetch in `repo/<repo>` does not reach
   it, and a query in `repo/<repo>` does not see its commits or bookmarks.
-  Fetch inside the member: `jj git fetch --remote upstream --remote origin`
+  Fetch with `bash scripts/worktree.sh sync <key>` (all members of the set),
+  or inside the member: `jj git fetch --remote upstream --remote origin`
   (`vcs=jj`), or `git fetch upstream` and `git fetch origin` (`vcs=git`).
-- Rebase a clone member by hand, inside it, after a fetch:
+  `status` does not fetch: run `sync <key>` before you read `behind` or
+  `merged`.
+- Rebase a clone member by hand, inside it, after a fetch (`sync` runs
+  no rebase):
   `jj rebase -b @ -o 'trunk()'` (`vcs=jj`), or `git rebase upstream/<trunk>`
   (`vcs=git`). In a `vcs=git` member, use Git only: jj there acts on the
   workspace-root repository.
@@ -50,7 +54,8 @@ directory, and its own jj repository when the repository uses jj (`vcs` in
 
 ## Finishing
 
-Check `bash scripts/worktree.sh status <key> --remote` before removing a set,
+Run `bash scripts/worktree.sh sync <key>`, then check
+`bash scripts/worktree.sh status <key> --remote` before removing a set,
 then run `bash scripts/worktree.sh remove <key>`. Retire members only through
 that script. Files it reports as leftovers belong to no member; show them to
 the user before deleting them by hand.
