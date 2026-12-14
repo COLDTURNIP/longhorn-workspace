@@ -55,6 +55,13 @@ checker (hard guardrail in the root `AGENTS.md`); this may move existing
 imports in that file, and it wins over a repository `AGENTS.md` that says to
 follow the grouping of the file (`skill://go-import-check`).
 
+## Introduced or upstream
+
+Before a finding says that the change causes a behavior, compare with the
+base revision (`git -C repo/<name> show <base>:<path>`). Label the finding
+`introduced`, `upstream behavior that the change exposes`, or `upstream
+behavior, not related`. A P0 is only for the first two labels.
+
 ## Earned surface
 
 Each new exported function, constructor variant, parameter, struct field,

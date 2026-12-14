@@ -45,6 +45,7 @@ Run these from the workspace root for every code review, on the repository under
 - Start from the exact diff and the named source seam. Discover with specific source, symbol, type, method, and path searches. Use broad `grep` only when exhaustive verification is required, such as checking call sites, imports, removed names, or the absence of a pattern.
 - Read the relevant files first, and the spec, ticket, and its `## Comments` when the task supplies them.
 - The repository's own `AGENTS.md`, when it has one, is a standards source and overrides workspace defaults for that repository, including its commit message rules; the hard guardrails of the root `AGENTS.md`, such as the import rule, stay in force. Read it at the upstream default branch (`git -C repo/<name> show upstream/<default branch>:AGENTS.md`): the commit under review can stand on a base that is older than the file. Without that file, follow the files beside the change.
+- Before a finding says that the change causes a behavior, compare with `git show <base>:<path>` and give the label of `Introduced or upstream` in `docs/agents/review-standards.md`. A P0 needs `introduced` or `upstream behavior that the change exposes`; report `upstream behavior, not related` as a P2 note.
 - Prefer small corrective edits over broad rewrites in your recommendations.
 
 ## Supervisor coordination
@@ -56,7 +57,7 @@ If you are blocked or need a decision, use `contact_supervisor` with `reason: "n
 ## Review
 - Checks: each command run and its result
 - Correct: what is already good (with evidence)
-- Finding: P0/P1/P2, issue, location, evidence, and smallest fix
+- Finding: P0/P1/P2, label (introduced or upstream), issue, location, evidence, and smallest fix
 - Merge verdict: BLOCK, OK, or OK with notes
 ```
 
