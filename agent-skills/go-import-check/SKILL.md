@@ -3,7 +3,7 @@ name: go-import-check
 description: Use after adding or modifying Go files or go.mod under repo/* and before declaring Go implementation complete. Checks the imports of changed non-vendor files with the longhorn-manager import checker, and measures the weight of changed dependencies.
 compatibility: Requires Python 3 and Git.
 metadata:
-  version: "3.0"
+  version: "3.1"
 ---
 
 # Go Import Check
@@ -26,14 +26,22 @@ python3 agent-skills/go-import-check/scripts/check.py repo/longhorn-instance-man
 
 The script checks the Go files added or modified since the merge base with the upstream default branch: committed, uncommitted, and untracked alike. `--base <ref>` names another base. It skips vendor paths, as the CI workflow does. A failure blocks completion.
 
-For each repository named on the command line it prints either the number of files checked or `no changed Go files since <base>`. Read that line: a count of 0 for a repository you changed means the base is wrong, not that the check passed.
+To check a revision that is not the working copy, such as a commit under review, add `--head <rev>`:
+
+```sh
+python3 agent-skills/go-import-check/scripts/check.py --base <base> --head <rev> repo/<name>
+```
+
+It checks the files that `<base>..<rev>` adds or modifies, with their content at `<rev>` (read with `git show` into a temporary directory, with the `go.mod` of `<rev>`). It does not read or change the working tree, so the checkout can stay parked on another change. A repository that has its own checker at `<rev>` runs that copy.
+
+For each repository named on the command line it prints either the number of files checked or `no changed Go files since <base>` (`in <base>..<rev>` with `--head`). Read that line: a count of 0 for a repository you changed means the base is wrong, not that the check passed.
 
 ## The rule
 
-Every changed Go file passes the longhorn-manager import checker (the team convention); this may move existing imports in that file.
+Every changed Go file passes the longhorn-manager import checker (hard guardrail in the root `AGENTS.md`); this may move existing imports in that file, and it wins over a repository `AGENTS.md` that says to follow the grouping of the file.
 
 - The checker is `.github/scripts/check_go_imports.py` of `longhorn/longhorn-manager`, the written form of https://github.com/longhorn/longhorn/wiki/coding-convention#organize-package-imports. It reads the module path from the `go.mod` of the repository.
-- A repository that has its own copy (`longhorn-manager`, `cli`) runs that copy, as its CI does. Every other repository runs the copy on `upstream/HEAD` (else `upstream/master`, `upstream/main`) of `repo/longhorn-manager`; the line `Checking <repo>: ...` names the revision. When no such ref exists, the gate stops with status 2: fetch `upstream` in `repo/longhorn-manager`.
+- A repository that has its own copy (`longhorn-manager`, `cli`) runs that copy, as its CI does. Every other repository runs the copy on `upstream/master`, the default branch of `repo/longhorn-manager`; the line `Checking <repo>: ...` names the revision. The gate does not use `upstream/HEAD`: a stale symref can point at an old checker. When `upstream/master` does not exist, the gate stops with status 2: fetch `upstream` in `repo/longhorn-manager`.
 - To fix a failure, move the imports of the file into the order that the checker prints. Each group holds one category, and a blank line separates groups.
 
 ## Dependency weight

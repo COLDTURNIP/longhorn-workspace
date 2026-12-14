@@ -24,6 +24,25 @@ expect() { # <name> <expected status> <expected text or ""> <repo>
   fi
 }
 
+expect_head() { # <name> <expected status> <expected text or ""> <repo> <check.py args...>
+  local name=$1 want=$2 text=$3 repo=$4 got out before after
+  shift 4
+  before=$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)
+  set +e
+  out=$(python3 -I "$CHECK" "$@" "$repo" 2>&1)
+  got=$?
+  set -e
+  after=$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)
+  if [ "$got" -ne "$want" ] || { [ -n "$text" ] && ! printf '%s' "$out" | grep -q -- "$text"; } ||
+    [ "$before" != "$after" ]; then
+    printf 'FAIL %s: status %s (want %s)\n%s\n' "$name" "$got" "$want" "$out"
+    [ "$before" = "$after" ] || printf 'the checkout changed\n'
+    fails=$((fails + 1))
+  else
+    printf 'ok   %s\n' "$name"
+  fi
+}
+
 write_file() { # <path> <import block lines...>: a Go file with one import block
   local path=$1
   shift
@@ -150,6 +169,46 @@ expect "the own checker decides over the longhorn-manager checker" 0 "with its o
 
 r=$TMP/unchanged; new_repo "$r"
 expect "no changed Go file passes" 0 "no changed Go files" "$r"
+
+# --head <rev>: the files of <base>..<rev> at <rev>; the working tree is not read.
+r=$TMP/head-bad; new_repo "$r"
+write_file "$r/pkg/a.go" '	"os"' '	"github.com/sirupsen/logrus"'
+git -C "$r" commit -q -am "feat: a block that the checker rejects"
+git -C "$r" checkout -q HEAD~1
+expect_head "--head checks the content at the head, not the working tree" 1 \
+  "pkg/a.go: import group contains mixed categories" "$r" --base master~1 --head master
+
+r=$TMP/head-good; new_repo "$r"
+write_file "$r/pkg/a.go" '	"fmt"' '	"os"'
+git -C "$r" commit -q -am "feat: a block in the team order"
+write_file "$r/pkg/a.go" '	"os"' '	"github.com/sirupsen/logrus"'
+write_file "$r/pkg/b.go" '	"os"' '	"github.com/sirupsen/logrus"'
+expect_head "--head ignores uncommitted and untracked files" 0 \
+  "1 Go file(s) in HEAD~1..HEAD" "$r" --base HEAD~1 --head HEAD
+
+r=$TMP/head-subdir; new_repo "$r"
+mkdir -p "$r/pkg/deep/er"
+write_file "$r/pkg/deep/er/c.go" '	"fmt"' '' '	"example.com/x/util"'
+git -C "$r" add -A; git -C "$r" commit -q -m "feat: a new package"
+git -C "$r" rm -q pkg/a.go; git -C "$r" commit -q -m "chore: remove a.go"
+expect_head "--head keeps the paths and skips deleted files" 0 \
+  "Go import check passed for 1 file(s)" "$r" --base master~2 --head master
+
+r=$TMP/head-own; new_repo "$r"
+mkdir -p "$r/.github/scripts"
+printf 'import sys\nprint("own checker at head")\nsys.exit(1)\n' > "$r/.github/scripts/check_go_imports.py"
+write_file "$r/pkg/a.go" '	"fmt"'
+git -C "$r" add -A; git -C "$r" commit -q -m "ci: add the import checker"
+git -C "$r" checkout -q HEAD~1
+expect_head "--head runs the own checker of the head" 1 "own checker at head" "$r" \
+  --base master~1 --head master
+
+r=$TMP/head-none; new_repo "$r"
+expect_head "--head with no changed Go file passes" 0 "no changed Go files in HEAD..HEAD" \
+  "$r" --base HEAD --head HEAD
+
+r=$TMP/head-unknown; new_repo "$r"
+expect_head "an unknown --head stops with status 2" 2 "cannot resolve head" "$r" --head no-such-rev
 
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"

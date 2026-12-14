@@ -51,8 +51,9 @@ spacing, blank lines, alignment, lock or error-handling style, or the
 wording of a comment is a finding, and the fix restores the upstream bytes.
 A struct or a literal that gets a new field keeps its blank lines and its
 field groups. Every changed Go file passes the longhorn-manager import
-checker (the team convention); this may move existing imports in that file
-(`skill://go-import-check`).
+checker (hard guardrail in the root `AGENTS.md`); this may move existing
+imports in that file, and it wins over a repository `AGENTS.md` that says to
+follow the grouping of the file (`skill://go-import-check`).
 
 ## Earned surface
 
