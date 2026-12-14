@@ -41,9 +41,7 @@ still breaks its Makefile builds from a linked member
 unless its canonical checkout uses Git alternates.
 A clone member fetches by itself: the fetches of `repo/<name>` do not reach
 it. Fetch it with `sync <key>` (or inside the member), and rebase it by hand
-inside the member. `prune` does not support
-clone members yet: it keeps a set with a clone member as it is, also its
-linked members.
+inside the member.
 
 When `repos` reports a fix commit on trunk for an unsupported repository,
 tell the user the table in `scripts/worktree.sh` may be outdated; the user
@@ -171,6 +169,31 @@ Done when `list` no longer shows the key and `prune` reports no drift.
 ## Repair
 
 `bash scripts/worktree.sh prune` reports drift between manifests, jj
-workspaces, and Git worktrees; `prune --apply` fixes what it can. Retire
-members only through `drop`, `remove`, or `prune`: deleting a member
-directory by hand leaves its jj workspace and Git worktree registered.
+workspaces, and Git worktrees. `prune --apply` repairs what it can. Retire
+members only through `drop`, `remove`, or `prune`. When you delete a
+linked member directory by hand, its jj workspace and Git worktree stay
+registered. When you delete a clone member directory by hand, the work
+that is only in the clone is lost. For `vcs=jj`, its jj repo config
+directory also stays.
+
+`prune` reports these items:
+
+- A member whose directory is gone. `--apply` drops it from the manifest.
+  For a linked member, `--apply` also forgets the jj workspace and removes
+  the Git worktree entry. A clone member has no workspace and no entry,
+  and `prune` cannot fetch back its branch.
+- A clone member path that is a symbolic link, has no `.git` directory, or
+  has no `.jj` directory (`vcs=jj`), and a member path that `prune` cannot
+  check. `prune` keeps the member. Show it to the user.
+- A repository directory (with `.git` or `.jj`) in a set that the manifest
+  does not list, for example a stray clone. `prune` does not change it,
+  also with `--apply`. Show it to the user.
+- A jj repo config directory (`$XDG_CONFIG_HOME/jj/repos/<id>/`) of a
+  repository under `repo/` or `worktree/` when that repository is gone or
+  has another config ID. `prune` does not change it, also with `--apply`.
+  The user decides whether to delete it. `prune` does not examine the
+  config directories of other repositories.
+- A set with a manifest that is not valid, and a set that another command
+  holds. `prune` does not change such a set.
+
+`prune` deletes no member directory and no jj repo config directory.

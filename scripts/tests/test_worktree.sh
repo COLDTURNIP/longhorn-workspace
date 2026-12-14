@@ -259,6 +259,8 @@ check "prune cleared set entries" test -z "$(git -C "$W/repo/foo" worktree list 
 check "prune left outside entry alone" test -n "$(git -C "$W/repo/foo" worktree list | grep "$TEMP/outside" | grep prunable || true)"
 check "prune kept junk dir" test -d "$W/worktree/junk"
 check "prune kept stray workspace" test "$(rc_of jjq foo workspace root --name stray)" = 0
+check "linked-only prune reports no unlisted directory" test -z "$(grep 'the manifest does not list' <<<"$prune_out" || true)"
+check "linked-only prune reports no jj repo config directory" test -z "$(grep 'jj repo config directory' <<<"$prune_out" || true)"
 jj --no-pager -R "$W/repo/foo" workspace remove stray >/dev/null 2>&1
 rmdir "$W/worktree/junk"
 check "remove empty set" test "$(rc_of wt remove 106-p)" = 0
@@ -435,8 +437,7 @@ git -C "$C" push -q upstream 140-cl:refs/heads/clone-merged
 jj --no-pager -R "$C" git fetch --remote upstream >/dev/null 2>&1
 check "clone merge into upstream detected" test "$(st 140-cl longhorn-manager .merged)" = upstream
 
-prune_out=$(wt prune --apply 2>&1)
-check "prune names the missing support" grep -q '140-cl: has clone members (longhorn-manager); prune does not support clone members' <<<"$prune_out"
+check "prune --apply with a clone member" test "$(rc_of wt prune --apply)" = 0
 check "prune keeps the clone member" test "$(manifest 140-cl '.repos | keys | join(",")')" = foo,longhorn-manager
 
 # Branch checks and --adopt.
@@ -489,8 +490,8 @@ check "failed clone leaves no jj config" test "$(cfg_dirs)" = "$dirs_before"
 check "failed clone: manifest lists existing members" test "$(manifest 144-fail '.repos | keys | join(",")')" = foo
 rm -rf "$W/worktree/143-add/foo"
 wt prune --apply >/dev/null 2>&1
-check "prune keeps every member of a set with a clone" test "$(manifest 143-add '.repos | keys | join(",")')" = foo,longhorn-manager
-check "prune keeps the Git worktree entry of that set" test "$(git -C "$W/repo/foo" worktree list --porcelain | grep -c "worktree/143-add/foo")" = 1
+check "prune drops the gone linked member of a set with a clone" test "$(manifest 143-add '.repos | keys | join(",")')" = longhorn-manager
+check "prune clears the Git worktree entry of that set" test "$(git -C "$W/repo/foo" worktree list --porcelain | grep -c "worktree/143-add/foo" || true)" = 0
 
 # Remotes: push URLs, and a canonical trunk() alias on another remote.
 git -C "$LM" config remote.origin.pushurl "$TEMP/push-longhorn-manager.git"
@@ -1038,5 +1039,238 @@ cfg_left=0
 for d in "${left_cfgs[@]}"; do [ ! -e "$d" ] || cfg_left=$((cfg_left + 1)); done
 check "no jj config directory of a removed clone left" test "$cfg_left" = 0
 check "only default workspaces left after clones" test "$(jjq foo workspace list -T 'name ++ "\n"')" = default
+
+# --- prune clone members ---------------------------------------------------------
+# XDG_CONFIG_HOME is under $TEMP, so prune reads no real jj config directory.
+prune_run() { # args...: run prune; its output goes to PRUNE_OUT, its exit code to PRUNE_RC
+  PRUNE_RC=0
+  PRUNE_OUT=$(wt prune "$@" 2>&1) || PRUNE_RC=$?
+}
+check "create 190-pr" test "$(rc_of wt create 190-pr foo longhorn-manager)" = 0
+PR="$W/worktree/190-pr/longhorn-manager"
+pr_cfg=$(cfg_of "$PR")
+check "clone has a jj config directory" test -d "$pr_cfg"
+prune_run
+check "prune with healthy clones" test "$PRUNE_RC" = 0
+check "prune finds no clone drift" lacks 'jj repo config directory' "$PRUNE_OUT"
+check "prune reports no healthy clone" lacks '190-pr' "$PRUNE_OUT"
+mkdir -p "$W/worktree/190-pr/stray/.git" "$W/worktree/190-pr/.hidden/.git" "$W/worktree/190-pr/notes/deep"
+rm -rf "$PR"
+prune_run
+check "prune report with a gone clone" test "$PRUNE_RC" = 0
+check "prune reports the gone clone" grep -q '190-pr/longhorn-manager: clone member directory is gone' <<<"$PRUNE_OUT"
+check "prune report keeps the gone clone" test "$(manifest 190-pr '.repos | keys | join(",")')" = foo,longhorn-manager
+check "prune reports the unlisted repository" grep -q 'worktree/190-pr/stray: repository directory that the manifest does not list' <<<"$PRUNE_OUT"
+check "prune reports a hidden unlisted repository" grep -q 'worktree/190-pr/.hidden: repository directory' <<<"$PRUNE_OUT"
+check "prune does not report a plain directory" lacks 'worktree/190-pr/notes' "$PRUNE_OUT"
+check "prune reports the orphan jj config" grep -qF "$pr_cfg: jj repo config directory of $PR," <<<"$PRUNE_OUT"
+check "prune reports one jj config directory" test "$(grep -c 'jj repo config directory of' <<<"$PRUNE_OUT")" = 1
+prune_run --apply
+check "prune --apply with a gone clone" test "$PRUNE_RC" = 0
+check "prune --apply drops the gone clone" test "$(manifest 190-pr '.repos | keys | join(",")')" = foo
+check "prune --apply keeps the linked member" test "$(rc_of jjq foo workspace root --name 190-pr)" = 0
+check "prune --apply keeps the unlisted repository" test -d "$W/worktree/190-pr/stray/.git"
+check "prune --apply keeps the orphan jj config" test -d "$pr_cfg"
+check "prune --apply reports the orphan jj config again" grep -qF "$pr_cfg: jj repo config directory" <<<"$PRUNE_OUT"
+check "prune --apply reports the unlisted repository again" grep -q 'worktree/190-pr/stray: repository directory' <<<"$PRUNE_OUT"
+
+# A config directory whose repository has another config ID now, and a
+# clone that was moved by hand.
+check "create 191-id" test "$(rc_of wt create 191-id longhorn-manager)" = 0
+ID="$W/worktree/191-id/longhorn-manager"
+id_cfg=$(cfg_of "$ID")
+cp "$ID/.jj/repo/config-id" "$TEMP/id-config-id"
+echo 0000000000000000dead >"$ID/.jj/repo/config-id"
+prune_run
+check "prune with another config ID" test "$PRUNE_RC" = 0
+mv "$TEMP/id-config-id" "$ID/.jj/repo/config-id"
+check "prune reports a config directory with another ID" grep -qF "$id_cfg: jj repo config directory of $ID," <<<"$PRUNE_OUT"
+check "prune keeps that config directory" test -d "$id_cfg"
+check "prune keeps the clone with another ID" test "$(manifest 191-id '.repos | keys | join(",")')" = longhorn-manager
+mv "$ID" "$W/worktree/191-id/moved"
+prune_run
+check "prune with a moved clone" test "$PRUNE_RC" = 0
+mv "$W/worktree/191-id/moved" "$ID"
+check "prune reports the moved clone as unlisted" grep -q 'worktree/191-id/moved: repository directory' <<<"$PRUNE_OUT"
+check "prune does not report the config of a moved clone" lacks "$id_cfg" "$PRUNE_OUT"
+mv "$ID" "$W/worktree/191-id/.moved"
+prune_run
+check "prune with a clone moved to a hidden name" test "$PRUNE_RC" = 0
+mv "$W/worktree/191-id/.moved" "$ID"
+check "prune reports the hidden moved clone as unlisted" grep -q 'worktree/191-id/.moved: repository directory' <<<"$PRUNE_OUT"
+check "prune does not report the config of a hidden moved clone" lacks "$id_cfg" "$PRUNE_OUT"
+for moved in "$W/worktree/.set-backup/moved" "$W/repo/team/sub/moved"; do
+  mkdir -p "$(dirname "$moved")"
+  mv "$ID" "$moved"
+  prune_run
+  mv "$moved" "$ID"
+  check "prune does not report the config of a clone moved to ${moved#"$W/"}" lacks "$id_cfg" "$PRUNE_OUT"
+done
+rm -rf "$W/worktree/.set-backup" "$W/repo/team"
+mv "$ID" "$W/worktree/191-id/.moved"
+chmod 000 "$W/worktree/191-id/.moved/.jj/repo"
+prune_run
+chmod 755 "$W/worktree/191-id/.moved/.jj/repo"
+mv "$W/worktree/191-id/.moved" "$ID"
+check "prune with a moved clone and an unreadable config ID" test "$PRUNE_RC" = 0
+check "prune names the unreadable config ID for a possible orphan" grep -qF "$id_cfg: jj repo config directory of $ID, which is gone or has another config ID, unless the directory belongs to a repository whose config ID prune cannot read (worktree/191-id/.moved/.jj/repo/config-id)" <<<"$PRUNE_OUT"
+chmod 000 "$ID/.jj/repo"
+prune_run
+check "prune with an unreadable .jj/repo" test "$PRUNE_RC" = 0
+chmod 755 "$ID/.jj/repo"
+check "prune reports an unreadable config ID as unknown" grep -qF "$id_cfg: unable to read $ID/.jj/repo/config-id" <<<"$PRUNE_OUT"
+check "prune does not call an unreadable config ID an orphan" lacks "$id_cfg: jj repo config directory of" "$PRUNE_OUT"
+
+# A clone path that is not a clone directory is reported and kept.
+mv "$ID/.git" "$TEMP/id-git"
+prune_run --apply
+check "prune --apply with a clone without .git" test "$PRUNE_RC" = 0
+mv "$TEMP/id-git" "$ID/.git"
+check "prune reports a clone without .git" grep -qF "191-id/longhorn-manager: $(realpath --relative-to="$W" "$ID")/.git is not a directory" <<<"$PRUNE_OUT"
+check "prune --apply keeps a clone without .git" test "$(manifest 191-id '.repos | keys | join(",")')" = longhorn-manager
+mv "$ID/.jj" "$TEMP/id-jj"
+prune_run --apply
+check "prune --apply with a clone without .jj" test "$PRUNE_RC" = 0
+mv "$TEMP/id-jj" "$ID/.jj"
+check "prune reports a jj clone without .jj" grep -q '191-id/longhorn-manager: .* has no .jj directory' <<<"$PRUNE_OUT"
+check "prune --apply keeps a clone without .jj" test "$(manifest 191-id '.repos | keys | join(",")')" = longhorn-manager
+mv "$ID" "$TEMP/id-aside"
+ln -s "$TEMP/id-aside" "$ID"
+prune_run --apply
+check "prune --apply with a symlinked clone" test "$PRUNE_RC" = 0
+check "prune reports a symlinked clone" grep -q '191-id/longhorn-manager: .* is a symbolic link' <<<"$PRUNE_OUT"
+rm "$ID"
+ln -s "$TEMP/id-missing" "$ID"
+prune_run --apply
+check "prune --apply with a dangling clone symlink" test "$PRUNE_RC" = 0
+check "prune reports a dangling clone symlink" grep -q '191-id/longhorn-manager: .* is a symbolic link' <<<"$PRUNE_OUT"
+check "prune --apply keeps a symlinked clone" test "$(manifest 191-id '.repos | keys | join(",")')" = longhorn-manager
+rm "$ID"
+mv "$TEMP/id-aside" "$ID"
+
+# Members with two levels: only the other repository directories count.
+make_upstream nest master
+git clone -q --origin upstream "$TEMP/up-nest.git" "$W/repo/grp/nest"
+check "create 192-ns" test "$(rc_of wt create 192-ns grp/nest)" = 0
+mkdir -p "$W/worktree/192-ns/grp/other/.git" "$W/worktree/192-ns/lone/.jj" "$W/worktree/192-ns/a/b/c/.git"
+prune_run
+check "prune with a two-level member" test "$PRUNE_RC" = 0
+check "prune reports an unlisted repository next to a member" grep -q 'worktree/192-ns/grp/other: repository directory that the manifest does not list' <<<"$PRUNE_OUT"
+check "prune reports an unlisted jj repository" grep -q 'worktree/192-ns/lone: repository directory' <<<"$PRUNE_OUT"
+check "prune reports an unlisted repository three levels deep" grep -q 'worktree/192-ns/a/b/c: repository directory' <<<"$PRUNE_OUT"
+check "prune does not report a two-level member" lacks 'worktree/192-ns/grp/nest:' "$PRUNE_OUT"
+check "prune does not report the parent of a member" lacks 'worktree/192-ns/grp:' "$PRUNE_OUT"
+mkdir -p "$W/worktree/192-ns/x/y/z/w/v/.git"
+ln -s "$W/worktree/192-ns/grp/nest" "$W/worktree/192-ns/link"
+prune_run
+check "prune with a deep repository and a link" test "$PRUNE_RC" = 0
+check "prune reports an unlisted repository five levels deep" grep -q 'worktree/192-ns/x/y/z/w/v: repository directory' <<<"$PRUNE_OUT"
+check "prune does not report a symbolic link to a member" lacks 'worktree/192-ns/link' "$PRUNE_OUT"
+rm "$W/worktree/192-ns/link"
+chmod 000 "$W/worktree/192-ns/grp"
+prune_run --apply
+check "prune --apply with an inaccessible member parent" test "$PRUNE_RC" = 0
+chmod 755 "$W/worktree/192-ns/grp"
+check "prune keeps a member below an inaccessible directory" test "$(manifest 192-ns '.repos | keys | join(",")')" = grp/nest
+check "prune keeps the Git worktree entry below an inaccessible directory" test "$(git -C "$W/repo/grp/nest" worktree list --porcelain | grep -c "worktree/192-ns/grp/nest")" = 1
+
+# An invalid manifest keeps its set as it is, also its Git worktree entries.
+check "create 193-bad" test "$(rc_of wt create 193-bad plain longhorn-manager)" = 0
+bad_cfg=$(cfg_of "$W/worktree/193-bad/longhorn-manager")
+rm -rf "$W/worktree/193-bad/plain" "$W/worktree/193-bad/longhorn-manager"
+jq '.repos.z = "invalid"' "$W/worktree/193-bad/worktree.json" >"$TEMP/bad.json"
+cp "$TEMP/bad.json" "$W/worktree/193-bad/worktree.json"
+prune_run --apply
+check "prune --apply with an invalid manifest" test "$PRUNE_RC" = 0
+check "prune reports the invalid manifest" grep -q '193-bad: worktree/193-bad/worktree.json is not a JSON object' <<<"$PRUNE_OUT"
+check "prune keeps an invalid manifest as it is" cmp -s "$TEMP/bad.json" "$W/worktree/193-bad/worktree.json"
+check "prune keeps the Git worktree entry of a set with an invalid manifest" test "$(git -C "$W/repo/plain" worktree list --porcelain | grep -c "worktree/193-bad/plain")" = 1
+: >"$W/worktree/193-bad/worktree.json"
+mkdir -p "$W/worktree/193-bad/stray/.git"
+prune_run --apply
+check "prune --apply with an empty manifest" test "$PRUNE_RC" = 0
+check "prune reports the empty manifest" grep -q '193-bad: worktree/193-bad/worktree.json is not a JSON object' <<<"$PRUNE_OUT"
+check "prune reports no unlisted repository of an empty manifest" lacks 'worktree/193-bad/stray' "$PRUNE_OUT"
+check "prune keeps an empty manifest" test ! -s "$W/worktree/193-bad/worktree.json"
+jq 'del(.repos.z)' "$TEMP/bad.json" >"$TEMP/good.json"
+{ cat "$TEMP/good.json"; echo '{"repos": {}}'; } >"$W/worktree/193-bad/worktree.json"
+cp "$W/worktree/193-bad/worktree.json" "$TEMP/two.json"
+prune_run --apply
+check "prune --apply with two JSON values in a manifest" test "$PRUNE_RC" = 0
+check "prune reports a manifest with two JSON values" grep -q '193-bad: worktree/193-bad/worktree.json is not a JSON object' <<<"$PRUNE_OUT"
+check "prune keeps a manifest with two JSON values" cmp -s "$TEMP/two.json" "$W/worktree/193-bad/worktree.json"
+check "prune keeps the Git worktree entry of a set with two JSON values" test "$(git -C "$W/repo/plain" worktree list --porcelain | grep -c "worktree/193-bad/plain")" = 1
+cp "$TEMP/good.json" "$W/worktree/193-bad/worktree.json"
+rm -rf "$W/worktree/193-bad/stray"
+
+# A busy set keeps its Git worktree entries.
+( flock -n 9 && sleep 3 ) 9>"$W/worktree/193-bad/.lock" &
+locker=$!
+sleep 0.5
+prune_run --apply
+check "prune --apply with a busy set" test "$PRUNE_RC" = 0
+wait "$locker"
+check "prune reports the busy set" grep -q '193-bad: busy' <<<"$PRUNE_OUT"
+check "prune keeps the Git worktree entry of a busy set" test "$(git -C "$W/repo/plain" worktree list --porcelain | grep -c "worktree/193-bad/plain")" = 1
+check "prune keeps the members of a busy set" test "$(manifest 193-bad '.repos | keys | join(",")')" = longhorn-manager,plain
+
+# A linked member directory without its .git file keeps its Git worktree
+# entry.
+check "create 194-gf" test "$(rc_of wt create 194-gf plain)" = 0
+mv "$W/worktree/194-gf/plain/.git" "$TEMP/gf-git"
+prune_run --apply
+check "prune --apply with a member without .git" test "$PRUNE_RC" = 0
+check "prune keeps the Git worktree entry of a member without .git" test "$(git -C "$W/repo/plain" worktree list --porcelain | grep -c "worktree/194-gf/plain")" = 1
+mv "$TEMP/gf-git" "$W/worktree/194-gf/plain/.git"
+check "prune --apply drops the members of 193-bad after the lock" test "$(manifest 193-bad '.repos | length')" = 0
+GF="$W/worktree/194-gf/plain"
+mv "$GF" "$TEMP/gf-aside"
+ln -s "$W/worktree/194-gf/missing" "$GF"
+prune_run --apply
+check "prune --apply with a dangling linked member symlink" test "$PRUNE_RC" = 0
+check "prune reports a linked member it cannot check" grep -q '194-gf/plain: .* is not a directory, or prune cannot check it' <<<"$PRUNE_OUT"
+check "prune keeps a linked member it cannot check" test "$(manifest 194-gf '.repos | keys | join(",")')" = plain
+check "prune keeps the Git worktree entry of a dangling member symlink" test "$(cat "$W/repo/plain/.git/worktrees/"*/gitdir | grep -c "worktree/194-gf/plain/.git$")" = 1
+rm "$GF"
+mv "$TEMP/gf-aside" "$GF"
+
+# Config directories made by hand: one of a repository under repo/ that is
+# gone, and one whose config-id is not a regular file.
+fake_cfg() { # id repo-dir: a config directory as jj 0.47 writes it
+  local dir="$XDG_CONFIG_HOME/jj/repos/$1" path="$2/.jj/repo" len o esc=''
+  mkdir -p "$dir"
+  len=${#path}
+  while [ "$len" -ge 128 ]; do
+    printf -v o '\\0%03o' $(((len & 127) | 128))
+    esc+=$o
+    len=$((len >> 7))
+  done
+  printf -v o '\\0%03o' "$len"
+  esc+=$o
+  { printf '\012'; printf '%b' "$esc"; printf '%s' "$path"; } >"$dir/metadata.binpb"
+}
+fake_cfg 0000000000000000gone "$W/repo/gone"
+fake_cfg 0000000000000000fifo "$W/worktree/195-ff/r"
+mkdir -p "$W/worktree/195-ff/r/.jj/repo"
+mkfifo "$W/worktree/195-ff/r/.jj/repo/config-id"
+ff_rc=0
+ff_out=$(timeout 60 bash "$SCRIPT" prune 2>&1) || ff_rc=$?
+check "prune with a FIFO as config-id" test "$ff_rc" = 0
+check "prune reports the config of a gone canonical checkout" grep -qF "jj/repos/0000000000000000gone: jj repo config directory of $W/repo/gone," <<<"$ff_out"
+check "prune reports a FIFO config-id as unknown" grep -qF "jj/repos/0000000000000000fifo: unable to read $W/worktree/195-ff/r/.jj/repo/config-id" <<<"$ff_out"
+rm -rf "$W/worktree/195-ff" "$XDG_CONFIG_HOME/jj/repos/0000000000000000gone" "$XDG_CONFIG_HOME/jj/repos/0000000000000000fifo"
+
+check "prune --apply after the busy set" test "$(rc_of wt prune --apply)" = 0
+check "prune cleared the Git worktree entry of 193-bad" test "$(git -C "$W/repo/plain" worktree list --porcelain | grep -c "worktree/193-bad/plain" || true)" = 0
+for k in 190-pr 191-id 192-ns 193-bad 194-gf; do
+  check "remove $k" test "$(rc_of wt remove "$k" --force)" = 0
+done
+check "removed clone has no jj config left" test ! -e "$id_cfg"
+check "unlisted repository kept after the removal" test -d "$W/worktree/190-pr/stray/.git"
+check "orphan jj config kept after the removal" test -d "$pr_cfg"
+rm -rf "$W/worktree/190-pr" "$W/worktree/192-ns" "$W/worktree/193-bad" "$pr_cfg" "$bad_cfg"
+prune_run
+check "prune at the end" test "$PRUNE_RC" = 0
+check "prune reports no clone drift at the end" test -z "$(grep 'clone member\|jj repo config directory\|manifest does not list\|is not a JSON object' <<<"$PRUNE_OUT" || true)"
 echo "passed=$PASSES failed=$FAILS"
 [ "$FAILS" -eq 0 ]

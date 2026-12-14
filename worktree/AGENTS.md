@@ -50,7 +50,11 @@ directory, and its own jj repository when the repository uses jj (`vcs` in
   workspace-root repository.
 - `drop` and `remove` fetch the branch `<key>` of a clone member back into
   `repo/<repo>` before they delete the clone; other branches and stashes in
-  the clone are deleted. `prune` keeps a set with a clone member for now.
+  the clone are deleted.
+- `prune --apply` drops a clone member whose directory is gone. `prune`
+  only reports the jj repo config directory of a clone that is gone. It
+  also only reports a repository directory in a set that the manifest does
+  not list.
 
 ## Finishing
 

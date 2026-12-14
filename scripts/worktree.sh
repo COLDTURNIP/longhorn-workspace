@@ -110,8 +110,12 @@ Subcommands:
         Print the absolute path of the set or of one member.
   prune [--apply]
         Report (and with --apply fix) drift between manifests, jj workspaces,
-        and Git worktrees. A set with a clone member is reported and kept
-        as it is (not supported yet).
+        and Git worktrees. --apply drops a member whose directory is gone
+        (linked or clone). These are only reported, also with --apply:
+        repository directories in a set that the manifest does not list;
+        jj repo config directories of repositories under repo/ or
+        worktree/ that are gone or have another config ID. prune deletes
+        no member directory and no jj repo config directory.
   repos [--json]
         List repositories with worktree support status and the member kind
         that create would select.
@@ -357,11 +361,18 @@ manifest_require() {
   [ -f "$(manifest_path "$1")" ] || refuse "no worktree set '$1' (missing $(manifest_path "$1"))"
 }
 
+# manifest_write <path>: write stdin to <path>, only when stdin is one JSON
+# object with a repos object. Thus a failed jq in front of it (no output)
+# keeps the manifest as it is.
 manifest_write() {
   local path=$1 tmp
-  tmp=$(mktemp "$path.XXXX")
-  cat >"$tmp"
-  mv "$tmp" "$path"
+  tmp=$(mktemp "$path.XXXX") || return 1
+  if ! cat >"$tmp" ||
+    ! jq -se 'length == 1 and (.[0] | type == "object" and (.repos | type) == "object")' "$tmp" >/dev/null 2>&1; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  mv -- "$tmp" "$path"
 }
 
 MANIFEST_VERSION=2
@@ -399,6 +410,26 @@ manifest_members() {
   jq -r '.repos | keys[]' "$(manifest_path "$1")"
 }
 
+# manifest_valid <key>: the manifest of set <key> is one JSON object with a
+# repos object, and each member entry is an object.
+manifest_valid() {
+  jq -se 'length == 1 and (.[0] | type == "object" and (.repos | type) == "object" and all(.repos[]; type == "object"))' \
+    "$(manifest_path "$1")" >/dev/null 2>&1
+}
+
+# path_gone <path>: <path> does not exist, and its nearest existing parent
+# is a directory that this user can search. Thus a path below a directory
+# without search permission is not gone.
+path_gone() {
+  local p=$1
+  { [ ! -e "$p" ] && [ ! -L "$p" ]; } || return 1
+  while :; do
+    p=$(dirname -- "$p")
+    [ ! -e "$p" ] && [ ! -L "$p" ] || break
+  done
+  [ -d "$p" ] && [ -x "$p" ]
+}
+
 manifest_get() {
   jq -r --arg r "$2" --arg f "$3" '.repos[$r][$f] // empty' "$(manifest_path "$1")"
 }
@@ -412,10 +443,6 @@ member_kind() {
     "$(manifest_path "$1")"
 }
 
-# The clone members of set <key>, one per line.
-set_clone_members() {
-  jq -r '.repos | to_entries[] | select(.value.kind == "clone") | .key' "$(manifest_path "$1")"
-}
 
 # The kind that create and add give to a new member of a repository: clone
 # for a repository in UNSUPPORTED, else linked.
@@ -450,26 +477,36 @@ try_lock_set() {
 
 # Remove Git worktree metadata whose member directory under worktree/ is gone.
 # Unlike 'git worktree prune' this leaves entries outside worktree/ alone.
-# prune_set_worktree_entries <repo> [<key>]: <key> is a set that the caller
-# is removing members from.
+# prune_set_worktree_entries <repo> [<key>]: with <key>, only the entries of
+# set <key>, which the caller holds locked. Without <key>, the entries of
+# each set that is not in PRUNE_SKIP_SETS and has no invalid manifest.
+declare -A PRUNE_SKIP_SETS=()
 prune_set_worktree_entries() {
-  local repo=$1 own_key=${2:-} common meta target found=0 k clones
+  local repo=$1 own_key=${2:-} common meta target k found=0
   common=$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null) || return 0
   case "$common" in /*) ;; *) common="$repo/$common" ;; esac
   for meta in "$common"/worktrees/*/; do
     [ -f "${meta}gitdir" ] || continue
     [ ! -e "${meta}locked" ] || continue
     target=$(cat "${meta}gitdir")
-    case "$target" in /*) ;; *) target=$(realpath -m "${meta}$target") ;; esac
+    # The metadata directory is resolved physically, as Git does; then -s
+    # keeps a member path that is a symbolic link as it is.
+    case "$target" in
+      /*) ;;
+      *) target=$(realpath -ms -- "$(realpath -- "$meta")/$target") || continue ;;
+    esac
     case "$target" in "$ROOT/worktree/"*) ;; *) continue ;; esac
-    [ ! -e "$target" ] || continue
-    # A set with a clone member stays as it is, unless the caller removes
-    # members from it; fail closed.
+    # The gitdir file names <member>/.git: the member directory must be gone
+    # too, else its files stay without their worktree metadata.
+    path_gone "$target" || continue
+    path_gone "${target%/.git}" || continue
     k=${target#"$ROOT/worktree/"}
     k=${k%%/*}
-    if [ "$k" != "$own_key" ] && [ -f "$(manifest_path "$k")" ]; then
-      clones=$(set_clone_members "$k" 2>/dev/null) || continue
-      [ -z "$clones" ] || continue
+    if [ -n "$own_key" ]; then
+      [ "$k" = "$own_key" ] || continue
+    else
+      [ -z "${PRUNE_SKIP_SETS[$k]:-}" ] || continue
+      if [ -f "$(manifest_path "$k")" ] && ! manifest_valid "$k"; then continue; fi
     fi
     found=$((found + 1))
     run rm -rf -- "${meta%/}" || warn "unable to remove ${meta%/}"
@@ -2034,8 +2071,102 @@ cmd_sync() {
 # ---------------------------------------------------------------------------
 # prune
 
+# set_repo_dirs <set-dir>: print, each followed by a NUL byte, the path in
+# <set-dir> of each repository directory (with a .git or .jj entry). The
+# names in the associative array WALK_SKIP are not printed. The search
+# includes names that start with a dot, and does not go into repositories,
+# names in WALK_SKIP, or symbolic links.
+declare -A WALK_SKIP=()
+set_repo_dirs() {
+  repo_dirs_below "$1" ''
+}
+
+# repo_dirs_below <set-dir> <prefix>
+repo_dirs_below() {
+  local sdir=$1 prefix=$2 child rel
+  local -a children=()
+  shopt -s nullglob dotglob
+  children=("$sdir/$prefix"*/)
+  shopt -u nullglob dotglob
+  for child in "${children[@]}"; do
+    child=${child%/}
+    rel=${child#"$sdir/"}
+    [ -z "${WALK_SKIP[$rel]:-}" ] || continue
+    [ ! -L "$child" ] || continue
+    if [ -e "$child/.git" ] || [ -L "$child/.git" ] || [ -e "$child/.jj" ]; then
+      printf '%s\0' "$rel"
+      continue
+    fi
+    repo_dirs_below "$sdir" "$rel/"
+  done
+}
+
+# read_config_id <file>: print the jj config ID in <file>. Returns 1 when
+# <file> is gone (see path_gone), and 2 when it is not a regular file that
+# this user can read, or when its directory cannot be searched.
+read_config_id() {
+  local f=$1
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    { [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ]; } || return 2
+    cat -- "$f" 2>/dev/null || return 2
+    return 0
+  fi
+  path_gone "$f" && return 1
+  return 2
+}
+
+# store_config_id <store>: print the jj config ID of the jj repository store
+# <store> (<repo>/.jj/repo), with the status codes of read_config_id. A jj
+# workspace other than the default one has a file <store> that names the
+# repository; it has no config ID of its own (status 1).
+store_config_id() {
+  if [ -f "$1" ] && [ ! -L "$1" ]; then return 1; fi
+  read_config_id "$1/config-id"
+}
+
+# The directory in which jj keeps a repo config directory per repository
+# ($XDG_CONFIG_HOME/jj/repos/<config-id>/).
+jj_repo_config_root() {
+  printf '%s/jj/repos\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
+}
+
+# jj_config_repo_path <config-dir>: print the path of the .jj/repo directory
+# that jj recorded in <config-dir>/metadata.binpb: protobuf field 1, a
+# string with a varint length. Returns 1 for a missing file or another
+# layout.
+jj_config_repo_path() {
+  local f=$1/metadata.binpb byte path_len=0 shift_bits=0 i=1 n esc='' oct out
+  local -a bytes=()
+  [ -f "$f" ] || return 1
+  read -ra bytes < <(od -An -v -tu1 -- "$f" | tr '\n' ' ') || true
+  n=${#bytes[@]}
+  # Tag byte 10: field 1, length-delimited.
+  { [ "$n" -ge 2 ] && [ "${bytes[0]}" = 10 ]; } || return 1
+  # The varint length: 7 bits per byte, low bits first; at most 5 bytes.
+  while :; do
+    [ "$i" -lt "$n" ] || return 1
+    byte=${bytes[i]}
+    i=$((i + 1))
+    path_len=$((path_len | (byte & 127) << shift_bits))
+    shift_bits=$((shift_bits + 7))
+    [ "$byte" -ge 128 ] || break
+    [ "$shift_bits" -lt 35 ] || return 1
+  done
+  { [ "$path_len" -gt 0 ] && [ $((i + path_len)) -le "$n" ]; } || return 1
+  for ((; path_len > 0; path_len--, i++)); do
+    byte=${bytes[i]}
+    [ "$byte" -ne 0 ] || return 1
+    printf -v oct '\\0%03o' "$byte"
+    esc+=$oct
+  done
+  printf -v out '%b' "$esc"
+  case "$out" in /*) printf '%s\n' "$out" ;; *) return 1 ;; esac
+}
+
 cmd_prune() {
-  local apply=false issues=0 r repo name root rel k member key_part out clones
+  local apply=false issues=0 rc=0 r repo name root rel qrel k member key_part out members
+  local cfg_root cfg path id cur f st
+  local -A used_ids=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --apply) apply=true ;;
@@ -2046,55 +2177,101 @@ cmd_prune() {
   [ "$apply" = true ] || DRY_RUN=true
 
   # Manifest members whose directory is gone. Each set is locked while it is
-  # repaired; a busy set is skipped.
+  # repaired; a busy set or a set with an invalid manifest is skipped, also
+  # by the Git worktree metadata cleanup below.
   for k in $(all_keys); do
     if [ "$apply" = true ] && ! try_lock_set "$k"; then
       warn "$k: busy (another $SCRIPT_NAME run holds it); skipped"
       issues=$((issues + 1))
+      PRUNE_SKIP_SETS[$k]=1
       continue
     fi
-    if ! clones=$(set_clone_members "$k" | paste -sd ' ' -); then
+    if ! manifest_valid "$k" || ! members=$(manifest_members "$k"); then
       issues=$((issues + 1))
-      warn "$k: unable to read the member kinds; the set is kept as it is"
-      continue
-    fi
-    if [ -n "$clones" ]; then
-      issues=$((issues + 1))
-      warn "$k: has clone members ($clones); prune does not support clone members yet, so the set is kept as it is"
+      warn "$k: $(manifest_path "$k") is not a JSON object with a repos object of member objects; the set is kept as it is; show it to the user"
+      PRUNE_SKIP_SETS[$k]=1
       continue
     fi
     while IFS= read -r member; do
-      repo=$(repo_dir "$member")
-      local present=yes ws=yes vcs
+      [ -n "$member" ] || continue
+      local present=yes ws=yes vcs dir
       vcs=$(manifest_get "$k" "$member" vcs)
       if ! member_query_context "$k" "$member"; then
         issues=$((issues + 1))
         warn "$k/$member: unknown member kind '$Q_KIND'; member kept"
         continue
       fi
-      [ -d "$(member_dir "$k" "$member")" ] || present=no
-      if [ ! -e "$repo/.git" ]; then
-        ws=no
-      elif [ "$vcs" = jj ]; then
-        jj_workspace_exists "$repo" "$k" || ws=no
-      fi
-      if [ "$present" = no ]; then
+      if [ "$Q_KIND" = clone ]; then
+        # A clone member has no workspace and no Git worktree in
+        # repo/<repo>; only its directory counts. A symbolic link is not
+        # gone, also when its target is gone.
+        dir=$Q_REPO
+        if [ -L "$dir" ]; then
+          issues=$((issues + 1))
+          warn "$k/$member: $dir is a symbolic link, not a clone directory; member kept; show it to the user"
+          continue
+        elif ! path_gone "$dir"; then
+          if [ ! -d "$dir" ] || [ -L "$dir/.git" ] || [ ! -d "$dir/.git" ]; then
+            issues=$((issues + 1))
+            warn "$k/$member: $dir/.git is not a directory; member kept; show it to the user"
+          elif [ "$vcs" = jj ] && [ ! -d "$dir/.jj" ]; then
+            issues=$((issues + 1))
+            warn "$k/$member: $dir has no .jj directory, but its vcs is jj; member kept; show it to the user"
+          fi
+          continue
+        fi
+        issues=$((issues + 1))
+        warn "$k/$member: clone member directory is gone; nothing can be fetched back from it"
+      else
+        repo=$(repo_dir "$member")
+        dir=$(member_dir "$k" "$member")
+        if path_gone "$dir"; then
+          present=no
+        elif [ ! -d "$dir" ]; then
+          issues=$((issues + 1))
+          warn "$k/$member: $dir is not a directory, or prune cannot check it; member kept; show it to the user"
+          continue
+        fi
+        if [ ! -e "$repo/.git" ]; then
+          ws=no
+        elif [ "$vcs" = jj ]; then
+          jj_workspace_exists "$repo" "$k" || ws=no
+        fi
+        if [ "$present" = yes ]; then
+          if [ "$vcs" = jj ] && [ "$ws" = no ]; then
+            issues=$((issues + 1))
+            warn "$k/$member: directory exists but the repository has no workspace '$k'; show it to the user"
+          fi
+          continue
+        fi
         issues=$((issues + 1))
         warn "$k/$member: directory is gone (workspace: $ws)"
         if [ "$vcs" = jj ] && [ "$ws" = yes ]; then
           run "${JJ[@]}" -R "$repo" --ignore-working-copy workspace forget "$k" ||
             { warn "$k/$member: 'jj workspace forget' failed; member kept"; continue; }
         fi
-        if [ -e "$repo/.git" ]; then prune_set_worktree_entries "$repo"; fi
-        if [ "$apply" = true ]; then
-          manifest_del_member "$k" "$member"
-          info "$k/$member: dropped from manifest"
-        fi
-      elif [ "$vcs" = jj ] && [ "$ws" = no ]; then
-        issues=$((issues + 1))
-        warn "$k/$member: directory exists but the repository has no workspace '$k'; show it to the user"
+        if [ -e "$repo/.git" ]; then prune_set_worktree_entries "$repo" "$k"; fi
       fi
-    done < <(manifest_members "$k")
+      if [ "$apply" = true ]; then
+        if manifest_del_member "$k" "$member"; then
+          info "$k/$member: dropped from manifest"
+        else
+          warn "$k/$member: unable to write $(manifest_path "$k"); member kept"
+          rc=$EXIT_REFUSED
+        fi
+      fi
+    done <<<"$members"
+
+    # Repository directories in the set that the manifest does not list.
+    WALK_SKIP=()
+    while IFS= read -r member; do
+      [ -z "$member" ] || WALK_SKIP[$member]=1
+    done <<<"$members"
+    while IFS= read -r -d '' rel; do
+      printf -v qrel '%q' "$rel"
+      issues=$((issues + 1))
+      warn "worktree/$k/$qrel: repository directory that the manifest does not list; show it to the user"
+    done < <(set_repo_dirs "$(set_dir "$k")")
   done
 
   # Directories under worktree/ without a manifest.
@@ -2139,11 +2316,66 @@ cmd_prune() {
     fi
   done < <(all_repos)
 
+  # jj repo config directories of repositories under repo/ or worktree/
+  # that are gone or have another config ID now. Other repositories are not
+  # checked. The config IDs in use come from the .jj/repo/config-id files
+  # of the workspace and of the repositories in it; prune runs no jj
+  # command here, because a jj command can create or rewrite repo config
+  # metadata.
+  # The search stops at a repository, so a repository inside another one
+  # (other than below repo/ or worktree/ themselves) is not in it.
+  local -a id_files=(.jj/repo) id_unknown=()
+  WALK_SKIP=()
+  for root in repo worktree; do
+    [ -d "$root" ] || continue
+    while IFS= read -r -d '' rel; do
+      [ -e "$root/$rel/.jj" ] || [ -L "$root/$rel/.jj" ] || continue
+      id_files+=("$root/$rel/.jj/repo")
+    done < <(set_repo_dirs "$root")
+  done
+  for f in "${id_files[@]}"; do
+    st=0
+    cur=$(store_config_id "$f") || st=$?
+    case $st in
+      0) [ -z "$cur" ] || used_ids[$cur]=1 ;;
+      1) ;;
+      *) id_unknown+=("$f/config-id") ;;
+    esac
+  done
+  cfg_root=$(jj_repo_config_root)
+  for cfg in "$cfg_root"/*/; do
+    [ -d "$cfg" ] || continue
+    cfg=${cfg%/}
+    path=$(jj_config_repo_path "$cfg") || continue
+    case "$path" in "$ROOT/worktree/"* | "$ROOT/repo/"*) ;; *) continue ;; esac
+    id=${cfg##*/}
+    [ -z "${used_ids[$id]:-}" ] || continue
+    st=0
+    cur=$(store_config_id "$path") || st=$?
+    case $st in
+      0) ;;
+      1) cur='' ;;
+      *)
+        issues=$((issues + 1))
+        warn "$cfg: unable to read $path/config-id, so prune cannot tell whether this jj repo config directory is in use; show it to the user"
+        continue
+        ;;
+    esac
+    [ "$cur" != "$id" ] || continue
+    issues=$((issues + 1))
+    if [ "${#id_unknown[@]}" -gt 0 ]; then
+      warn "$cfg: jj repo config directory of ${path%/.jj/repo}, which is gone or has another config ID, unless the directory belongs to a repository whose config ID prune cannot read (${id_unknown[*]}); show it to the user"
+    else
+      warn "$cfg: jj repo config directory of ${path%/.jj/repo}, which is gone or has another config ID; prune does not delete it; show it to the user"
+    fi
+  done
+
   if [ "$issues" -eq 0 ]; then
     info "No drift found"
   elif [ "$apply" = false ]; then
     info "$issues issue(s) found; rerun with --apply to fix the fixable ones"
   fi
+  return "$rc"
 }
 
 # ---------------------------------------------------------------------------

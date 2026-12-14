@@ -210,14 +210,13 @@ reconciles them.
   new clone, show their output only on failure: a first fetch prints a
   line for each new branch and tag, and jj warns that the `trunk()` alias
   of a new clone does not resolve before its first fetch.
-- `prune` reports a set with a clone member and keeps all of its members.
 - `drop`/`remove` inspect every member first, run `update-stale` on stale
   members (jj 0.46 `workspace remove` refuses stale workspaces,
   jj-vcs/jj#10276), refuse uncommitted or unpublished work unless `--force`,
   then `jj workspace remove` (or `forget` when the directory is gone). A
   forced linked Git-only member is stashed with `git stash push --include-untracked`
   before `git worktree remove --force`. Afterwards only Git worktree metadata
-  for missing directories under `worktree/` is removed; `git worktree prune`
+  of the set for missing directories under `worktree/` is removed; `git worktree prune`
   is never run. A clone member is fetched back first, as the next item
   describes. `--delete-bookmarks` runs `jj bookmark forget exact:<key>`
   (local only) or `git branch -D` when the branch is at `base_commit` or
@@ -283,6 +282,45 @@ reconciles them.
   `--apply` forgets dead workspaces, removes that metadata, and drops dead
   members, holding each set's lock and skipping busy sets. It never deletes a
   directory and ignores workspaces and worktrees outside `worktree/`.
+- `prune` and clone members: when the path of a clone member does not
+  exist (also no symbolic link), `prune` reports the member, and `--apply`
+  drops it from the manifest. A clone member has no workspace and no Git
+  worktree entry in the canonical checkout. `prune` cannot fetch back its
+  branch, so the work that is only in the clone is lost. When the path is
+  a symbolic link, or has no `.git` directory, or has no `.jj` directory
+  (`vcs=jj`), `prune` reports the member and keeps it.
+- `prune` also reports a repository directory (with `.git` or `.jj`) in a
+  set that the manifest does not list, for every member kind. The search
+  also goes into names that start with a dot. It does not go into
+  members, repositories, or symbolic links. A plain directory is not
+  drift.
+- `prune` reports a jj repo config directory under
+  `$XDG_CONFIG_HOME/jj/repos/` when all of these are true: the path in its
+  `metadata.binpb` is under `repo/` or `worktree/`; no `.jj/repo/config-id`
+  of the workspace or of a repository directory below `repo/` or
+  `worktree/` (any level, also names that start with a dot) has its name;
+  and the recorded path has no `config-id` with its name. A jj workspace
+  other than the default one has a file `.jj/repo` and no config ID of
+  its own. Thus a moved
+  repository does not make its config directory an orphan. When `prune`
+  cannot read the `config-id` at the recorded path, it reports the config
+  directory as unknown. When it cannot read the `config-id` of another
+  repository, each orphan report names that file, because the config
+  directory can belong to it. `prune`
+  reads these files only and runs no jj command for this check, because a
+  jj command can create or rewrite repo config metadata.
+- These reports stay as they are, also with `--apply`.
+- `prune` skips a set whose manifest is not one JSON object with a `repos`
+  object of member objects, and with `--apply` a set that another command
+  holds. The Git worktree cleanup of `prune` also skips the entries of these
+  sets. It removes an entry only when the member directory is gone, not
+  only its `.git` file. A path is gone only when its nearest existing
+  parent is a directory that the user can search, so a member below a
+  directory without search permission stays. A linked member path that is
+  not gone and is not a directory (for example a dangling symbolic link)
+  is reported and kept. A manifest write refuses
+  output that is not one JSON object with a `repos` object, so a failed
+  `jq` keeps the manifest. A failed manifest write makes `prune` exit 1.
 - Invariants: files change only under `worktree/<key>/`, repository
   metadata, the jj repo config directory of a clone member, and
   `ticket/*/worktree-<key>.json` for `--archive`; the only bookmarks that
@@ -414,7 +452,18 @@ stay clone members until their set is removed.
   `<branch>@<remote>` is copied as it is; the clone only checks that it
   resolves to a commit other than the root commit. `scripts/repo-init.sh`
   writes only `<branch>@upstream`.
-- `prune` does not handle clone members yet.
+- The check of jj repo config directories reads the layout of
+  `metadata.binpb` that jj 0.47 writes (field 1, the path of `.jj/repo`).
+  `prune` does not examine a directory with another layout or without that
+  file. It examines only repositories under `repo/` and `worktree/`, so it
+  does not report an orphan config directory of another repository.
+- The search for repository directories stops at a repository. Thus the
+  config ID of a repository inside another repository (for example a
+  nested jj repository) is not in the inventory, and `prune` can report
+  its config directory as an orphan.
+- `prune --apply` locks one set at a time. The Git worktree cleanup at the
+  end does not lock each set whose entries it examines, so a command that
+  starts on such a set after the per-set step can race with it.
 - Removal of a clone member fetches back only `<key>` and, with `--force`,
   the work in the history of the working copy. Other bookmarks, branches,
   and commits in the clone, and the `git stash` of a Git-only clone, are
