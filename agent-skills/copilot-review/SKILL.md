@@ -53,6 +53,10 @@ reviewer, for each thread:
 
 - the repository, the checkout, and the pull request head revision;
 - the comment id and the full Copilot text;
+- the thread command `bash scripts/pr-threads.sh <repository>#<number>
+  --out /tmp/<file>`, which writes every inline thread with the full text
+  of each comment (the reviewer can run it; `gh pr view` does not show
+  inline threads);
 - the start points: the file and line of the comment, and the related
   files you know;
 - the read commands `git -C repo/<name> show <rev>:<path>` and
