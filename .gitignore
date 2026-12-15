@@ -30,6 +30,8 @@ __pycache__/
 !agent-skills/**
 !scripts/
 !scripts/**
+# Python bytecode caches stay ignored inside the sources above
+**/__pycache__/
 
 # AI agents
 plan-*.md
