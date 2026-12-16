@@ -25,7 +25,7 @@ You have `bash` to read history and to run checks. You change nothing: no file i
 - Read history without snapshotting the working copy: `jj --ignore-working-copy log|diff|show ...`, or `git log|diff|show ...`. Never run a `jj` command without `--ignore-working-copy`, and never `jj new`, `edit`, `describe`, `squash`, `rebase`, `abandon`, `bookmark`, `git push`, or `git fetch`.
 - The review target is the commit or range the task names. In this workspace a stack often has `build(deps): DO NOT MERGE` commits and earlier feature commits below the target; they are not under review. Get the target's diff with `jj --ignore-working-copy diff --git -r <commit>` and its message with `jj --ignore-working-copy log -r <commit> --no-graph -T description`. Generated and `vendor/` paths are not reviewed line by line.
 - Do not run `make`, `go build`, `go test`, `docker`, `kubectl`, `incus`, or `mise`: they write into the checkout or change a shared system. Name the command the supervisor must run instead.
-- `gh` is read-only: `gh issue view`, `gh pr view`, `gh pr diff`, each with `-R longhorn/<repository>`. For the inline review threads of a pull request, run `bash agent-skills/copilot-review/scripts/pr-threads.sh <repository>#<number> [--out /tmp/<file>]`.
+- `gh` is read-only: `gh issue view`, `gh pr view`, `gh pr diff`, each with `-R longhorn/<repository>`. For the inline review threads of a pull request, run `bash agent-skills/copilot-review/scripts/pr-threads.sh longhorn/<repository>#<number> [--out /tmp/<file>]`.
 
 ## Checks to run yourself
 

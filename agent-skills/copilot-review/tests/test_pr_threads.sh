@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline tests for scripts/pr-threads.sh. A fake gh on PATH serves two pages
 # of fixture JSON and records every call, so no request reaches GitHub.
-# Run: bash agent-skills/copilot-review/tests/test_pr_threads.sh
+# Run from the skill directory: bash tests/test_pr_threads.sh
 set -euo pipefail
 export LC_ALL=C
 

@@ -2,9 +2,10 @@
 # Print every inline review thread of a pull request, with the full text of
 # each comment. Read-only: it only reads with gh api graphql.
 #
-# Usage: pr-threads.sh <repository>#<number> [--out <file>]
-#   <repository> is the name under longhorn/ (for example longhorn-manager),
-#   or owner/name. --out writes to <file> instead of stdout.
+# Usage: pr-threads.sh <target> [--out <file>]
+#   <target> is owner/name#<number>, name#<number> (owner from
+#   $PR_REVIEW_OWNER or the current repository), or <number> (the current
+#   repository). --out writes to <file> instead of stdout.
 #
 # For each thread: open or resolved, outdated or current, the path and line.
 # For each comment: the comment id, the id it replies to, the author, the
@@ -14,7 +15,7 @@
 # Exit codes: 0 done, 2 usage or gh error.
 set -euo pipefail
 
-usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 target=""; out=""
 while [ $# -gt 0 ]; do
   case $1 in
@@ -24,12 +25,11 @@ while [ $# -gt 0 ]; do
     *) [ -z "$target" ] || usage; target=$1; shift ;;
   esac
 done
-case $target in *?'#'[0-9]*) ;; *) usage ;; esac
+[ -n "$target" ] || usage
 command -v gh >/dev/null && command -v jq >/dev/null || { echo "pr-threads: needs gh and jq" >&2; exit 2; }
-
-repo=${target%%#*}; number=${target##*#}
-case $number in *[!0-9]*) usage ;; esac
-case $repo in */*) owner=${repo%%/*}; name=${repo#*/} ;; *) owner=longhorn; name=$repo ;; esac
+# shellcheck source=SCRIPTDIR/target.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/target.sh"
+resolve_target pr-threads "$target"
 
 # The thread and comment fields of pr-review-status.sh, plus the
 # reply link, the time, and the paging cursor.
