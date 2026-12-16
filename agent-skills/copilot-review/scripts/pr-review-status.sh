@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Show the review state of pull requests: the head, the sections of the body
 # that are empty, the latest Copilot review and the commit it reviewed, and
-# every unresolved review thread.
+# every unresolved review thread. A Copilot review of an older commit with
+# the same tree as the head (an equal-tree fold) covers the head.
 #
 # Usage: pr-review-status.sh <target> [<target> ...]
 #   <target> is owner/name#<number>, name#<number> (owner from
@@ -15,7 +16,7 @@
 # Exit codes: 0 done, 2 usage or gh error.
 set -euo pipefail
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,16p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 [ $# -ge 1 ] || usage
 command -v gh >/dev/null && command -v jq >/dev/null || { echo "pr-review-status: needs gh and jq" >&2; exit 2; }
 # shellcheck source=SCRIPTDIR/target.sh
@@ -23,7 +24,8 @@ command -v gh >/dev/null && command -v jq >/dev/null || { echo "pr-review-status
 
 query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
   url headRefOid isDraft body
-  reviews(last:20){nodes{author{login} state submittedAt body commit{oid}}}
+  commits(last:1){nodes{commit{oid tree{oid}}}}
+  reviews(last:20){nodes{author{login} state submittedAt body commit{oid tree{oid}}}}
   reviewThreads(first:100){nodes{isResolved isOutdated
     comments(first:20){nodes{databaseId author{login} path line originalLine body}}}}}}}'
 
@@ -48,12 +50,18 @@ for arg in "$@"; do
       | (if .cur then .done + [.cur] else .done end)
       | map(select(.text | test("^(Issue#?)?$")) | .title);
     .data.repository.pullRequest as $pr
-    | "== \($pr.url)  head \($pr.headRefOid[0:8])\(if $pr.isDraft then "  (draft)" else "" end)",
+    | ($pr.commits.nodes[-1].commit.tree.oid // null) as $head_tree
+    | def against_head:
+        if .commit.oid == $pr.headRefOid then " (current head)"
+        elif $head_tree != null and .commit.tree.oid == $head_tree
+        then " (same tree as head \($pr.headRefOid[0:8]): the review covers the head; no new request)"
+        else " (OLD head; PENDING: no Copilot review of head \($pr.headRefOid[0:8]) yet)" end;
+    "== \($pr.url)  head \($pr.headRefOid[0:8])\(if $pr.isDraft then "  (draft)" else "" end)",
       ( ($pr.body // "") | empty_sections
         | if length > 0 then "body: empty sections: " + join("; ") else "body: no empty section" end ),
       ( [$pr.reviews.nodes[] | select(.author.login | is_copilot)] | last
         | if . == null then "copilot: no review"
-          else "copilot: \(.submittedAt) on \(.commit.oid[0:8])\(if .commit.oid == $pr.headRefOid then " (current head)" else " (OLD head; PENDING: no Copilot review of head \($pr.headRefOid[0:8]) yet)" end): "
+          else "copilot: \(.submittedAt) on \(.commit.oid[0:8])\(against_head): "
                + ((.body | gsub("<[^>]+>"; "") | split("\n") | map(select(test("[A-Za-z]"))) | .[0] // "") | gsub("^#+ *"; ""))
           end ),
       ( [$pr.reviews.nodes[] | select(.author.login | is_copilot | not) | "\(.author.login):\(.state)"] | unique

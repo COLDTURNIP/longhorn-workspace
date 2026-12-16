@@ -170,7 +170,9 @@ approval.
   it with the lease that `vcs.md` gives.
 - If a few commits make the human review easier (for example a refactor that
   moves code, then the change), explain the cut and ask the user first.
-- After a fold with an equal tree, do not request Copilot again.
+- After a fold with an equal tree, do not request Copilot again:
+  `pr-review-status.sh` shows that the review of the old head covers the
+  new head (same tree).
 
 Done when the pull request head is the folded commit, the trees are equal,
 and the report names the old and the new head.
