@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034
-# Sourced by the scripts of the copilot-review skill.
+# Sourced by the scripts of the copilot-pr-review skill.
 #
 # parse_target <target> sets owner, name, number, and slug (owner/name).
 # A target is owner/name#<number>, name#<number>, #<number>, or <number>.

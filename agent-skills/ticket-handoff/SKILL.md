@@ -119,7 +119,7 @@ A blocked agent waits for a decision. Ask the user, write the decision into
 the ticket Comments, then tell the agent: `hc send <agent> "<decision; see
 the ticket Comments>"`.
 
-When an accepted ticket pushed to a pull request, run `skill://copilot-review`
+When an accepted ticket pushed to a pull request, run `skill://copilot-pr-review`
 for that pull request.
 
 Done when the review is reported. End the finished agent with

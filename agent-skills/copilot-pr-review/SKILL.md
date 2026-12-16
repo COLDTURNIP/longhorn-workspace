@@ -1,5 +1,5 @@
 ---
-name: copilot-review
+name: copilot-pr-review
 description: Use after each push to one of our pull requests, when a Copilot review or a human review arrives, or when a pull request is ready to fold into its final commits. Runs the Copilot review loop until Copilot has no open issue, handles a human review round over all pull requests of the story, then folds the history.
 ---
 
@@ -12,7 +12,7 @@ what is clearly in scope, answer what is not, and bring only the design
 questions to the user.
 
 If the project's instructions name an adaptation of this skill (for example
-`docs/agents/copilot-review.md`), read it first; where it differs, it wins.
+`docs/agents/copilot-pr-review.md`), read it first; where it differs, it wins.
 
 ## Tools
 

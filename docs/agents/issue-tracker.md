@@ -20,10 +20,11 @@ Always pass `-R longhorn/<repository>` explicitly. The workspace `origin` is
 Never run `gh issue create|comment|edit|close|reopen`,
 `gh pr create|comment|edit|review|close|merge`, `gh label create|edit`, or any
 mutating `gh api` call (`--method POST|PATCH|PUT|DELETE`). The exceptions
-are the Copilot writes of `skill://copilot-review` on our pull requests, made
-through `agent-skills/copilot-review/scripts/pr-copilot.sh`: `request` after
-each push (it runs `gh pr edit <n> -R longhorn/<repository> --add-reviewer
-@copilot`), and `reply` to and resolve a Copilot thread (see `repo/AGENTS.md`).
+are the Copilot writes of `skill://copilot-pr-review` on our pull requests,
+made through `agent-skills/copilot-pr-review/scripts/pr-copilot.sh`:
+`request` after each push (it runs `gh pr edit <n> -R longhorn/<repository>
+--add-reviewer @copilot`), and `reply` to and resolve a Copilot thread (see
+`repo/AGENTS.md`).
 
 ## Local layout
 

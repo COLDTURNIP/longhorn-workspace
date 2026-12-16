@@ -1,6 +1,6 @@
 # Copilot review in this workspace
 
-`skill://copilot-review` runs the general loop. This file adds the rules of
+`skill://copilot-pr-review` runs the general loop. This file adds the rules of
 this workspace; where they differ, this file wins.
 
 ## Targets and scripts
@@ -9,7 +9,7 @@ this workspace; where they differ, this file wins.
   workspace root is a different repository, so a target without an owner
   resolves to the wrong one.
 - Run the scripts from the workspace root:
-  `bash agent-skills/copilot-review/scripts/<script> ...`.
+  `bash agent-skills/copilot-pr-review/scripts/<script> ...`.
 - The root `AGENTS.md` allows a reply to and a resolve of a Copilot thread
   with `pr-copilot.sh reply`, and `docs/agents/issue-tracker.md` allows the
   Copilot request. Every other GitHub write is a draft for the user.
