@@ -12,28 +12,28 @@ everything that is left in one round of questions.
 
 Scripts (both print usage with no arguments):
 
-- `scripts/pr-review-status.sh <repository>#<number>...`: head, the empty
+- `agent-skills/copilot-review/scripts/pr-review-status.sh <repository>#<number>...`: head, the empty
   sections of the body, latest Copilot review and the commit it reviewed,
   open threads with their first comment id and author kind.
-- `scripts/pr-copilot.sh request|wait|reply <repository>#<number> ...`:
+- `agent-skills/copilot-review/scripts/pr-copilot.sh request|wait|reply <repository>#<number> ...`:
   request a review, wait for the review of the current head, reply to and
   resolve a Copilot thread. It refuses a human reviewer's thread: write a
   draft under `ticket/<folder>/drafts/` for the user instead.
 
 ## 1. Request and wait
 
-After each push, run `bash scripts/pr-copilot.sh request <repository>#<number>`,
+After each push, run `bash agent-skills/copilot-review/scripts/pr-copilot.sh request <repository>#<number>`,
 then block on the review of the new head:
 
 ```sh
-bash scripts/pr-copilot.sh wait <repository>#<number> --timeout 2700
+bash agent-skills/copilot-review/scripts/pr-copilot.sh wait <repository>#<number> --timeout 2700
 ```
 
 To do other work while Copilot reviews, run the same command with
 `hc run --bg --name copilot-<number> -- ...` and come back to it; the
 return of `hc wait` alone is not a result.
 
-Done when `bash scripts/pr-review-status.sh <repository>#<number>` shows
+Done when `bash agent-skills/copilot-review/scripts/pr-review-status.sh <repository>#<number>` shows
 the latest Copilot review on the current head. Until then, the loop is
 still running: do not end the turn or report the pull request as done.
 
@@ -53,7 +53,7 @@ reviewer, for each thread:
 
 - the repository, the checkout, and the pull request head revision;
 - the comment id and the full Copilot text;
-- the thread command `bash scripts/pr-threads.sh <repository>#<number>
+- the thread command `bash agent-skills/copilot-review/scripts/pr-threads.sh <repository>#<number>
   --out /tmp/<file>`, which writes every inline thread with the full text
   of each comment (the reviewer can run it; `gh pr view` does not show
   inline threads);
@@ -73,7 +73,7 @@ Then put each finding in one class:
 - **A - not valid or already decided.** The claim is false for the current
   code, or it repeats a settled decision. Reply with the evidence or the
   decision link, and resolve:
-  `bash scripts/pr-copilot.sh reply <repository>#<number> <comment-id> <body-file>`.
+  `bash agent-skills/copilot-review/scripts/pr-copilot.sh reply <repository>#<number> <comment-id> <body-file>`.
 - **B - valid, no design change.** A bug, a missing test, or a leak inside
   the scope of the pull request.
 - **C - design question.** The fix changes behavior that a user decision,
@@ -147,7 +147,7 @@ instance of a class, and close that class in every pull request of the story
 in the same round: the reviewer then finds it one time, not one time per
 pull request.
 
-1. Read all of the round first: `bash scripts/pr-review-status.sh` on every
+1. Read all of the round first: `bash agent-skills/copilot-review/scripts/pr-review-status.sh` on every
    pull request in the `Tracked:` line of the ticket `STATUS.md`. A reviewer
    often comments on several pull requests in one pass.
 2. For each human thread, find the facts as in section 2. Then name its class:

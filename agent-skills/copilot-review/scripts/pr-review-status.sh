@@ -3,7 +3,7 @@
 # that are empty, the latest Copilot review and the commit it reviewed, and
 # every unresolved review thread.
 #
-# Usage: scripts/pr-review-status.sh <repository>#<number> [<repository>#<number> ...]
+# Usage: pr-review-status.sh <repository>#<number> [<repository>#<number> ...]
 #   <repository> is the name under longhorn/ (for example longhorn-manager),
 #   or owner/name.
 #

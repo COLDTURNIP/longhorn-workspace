@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Offline tests for scripts/pr-threads.sh. A fake gh on PATH serves two pages
 # of fixture JSON and records every call, so no request reaches GitHub.
-# Run: bash scripts/tests/test_pr_threads.sh
+# Run: bash agent-skills/copilot-review/tests/test_pr_threads.sh
 set -euo pipefail
 export LC_ALL=C
 
-SCRIPT=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/../pr-threads.sh")
+SCRIPT=$(realpath -- "$(dirname -- "${BASH_SOURCE[0]}")/../scripts/pr-threads.sh")
 TEMP=$(mktemp -d)
 trap 'rm -rf -- "$TEMP"' EXIT
 mkdir -p "$TEMP/bin"

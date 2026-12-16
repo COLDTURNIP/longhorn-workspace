@@ -2,14 +2,14 @@
 # Print every inline review thread of a pull request, with the full text of
 # each comment. Read-only: it only reads with gh api graphql.
 #
-# Usage: scripts/pr-threads.sh <repository>#<number> [--out <file>]
+# Usage: pr-threads.sh <repository>#<number> [--out <file>]
 #   <repository> is the name under longhorn/ (for example longhorn-manager),
 #   or owner/name. --out writes to <file> instead of stdout.
 #
 # For each thread: open or resolved, outdated or current, the path and line.
 # For each comment: the comment id, the id it replies to, the author, the
 # time, outdated or not, and the full body. Use the first comment id of a
-# thread with scripts/pr-copilot.sh.
+# thread with pr-copilot.sh.
 #
 # Exit codes: 0 done, 2 usage or gh error.
 set -euo pipefail
@@ -31,7 +31,7 @@ repo=${target%%#*}; number=${target##*#}
 case $number in *[!0-9]*) usage ;; esac
 case $repo in */*) owner=${repo%%/*}; name=${repo#*/} ;; *) owner=longhorn; name=$repo ;; esac
 
-# The thread and comment fields of scripts/pr-review-status.sh, plus the
+# The thread and comment fields of pr-review-status.sh, plus the
 # reply link, the time, and the paging cursor.
 query='query($o:String!,$r:String!,$n:Int!,$after:String){repository(owner:$o,name:$r){pullRequest(number:$n){
   url headRefOid

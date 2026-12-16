@@ -2,12 +2,12 @@
 # Request a Copilot review, or reply to and resolve a Copilot review thread.
 #
 # Usage:
-#   scripts/pr-copilot.sh request <repository>#<number>
-#   scripts/pr-copilot.sh reply <repository>#<number> <comment-id> <body-file> [--no-resolve]
-#   scripts/pr-copilot.sh wait <repository>#<number> [--timeout <seconds>]
+#   pr-copilot.sh request <repository>#<number>
+#   pr-copilot.sh reply <repository>#<number> <comment-id> <body-file> [--no-resolve]
+#   pr-copilot.sh wait <repository>#<number> [--timeout <seconds>]
 #
 # <repository> is the name under longhorn/, or owner/name. <comment-id> is the
-# first comment id of the thread (scripts/pr-review-status.sh prints it).
+# first comment id of the thread (pr-review-status.sh prints it).
 # "reply" refuses a thread whose first comment is not from Copilot: threads of
 # human reviewers get drafts for the user, never a post from an agent.
 # "wait" returns when Copilot has reviewed the current head (default timeout
