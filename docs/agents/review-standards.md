@@ -54,6 +54,11 @@ field groups. Every changed Go file passes the longhorn-manager import
 checker (hard guardrail in the root `AGENTS.md`); this may move existing
 imports in that file, and it wins over a repository `AGENTS.md` that says to
 follow the grouping of the file (`skill://go-import-check`).
+A new statement goes next to the code that it relates to: it does not
+split an existing read from its use (for example a lock, a client read, and
+the call that uses them). A new parameter or struct field goes next to the
+existing parameters or fields with the same role, not between unrelated
+ones.
 
 ## Introduced or upstream
 

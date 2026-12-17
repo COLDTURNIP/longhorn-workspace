@@ -58,6 +58,17 @@ FAKE_PR='{"url":"https://github.com/o/r/pull/7","headRefOid":"newsha111","isDraf
 [ "$s" -eq 0 ] && grep -qF "PENDING" "$TEMP/out"
 check "without the head tree, an old review is pending" $?
 
+body_pr() { # <body as a JSON string>
+  printf '{"url":"https://github.com/o/r/pull/7","headRefOid":"headsha11","isDraft":false,"body":%s,"commits":{"nodes":[]},"reviews":{"nodes":[]},"reviewThreads":{"nodes":[]}}' "$1"
+}
+out=$(FAKE_PR=$(body_pr '"# o/r#7 body (draft)\n\nTitle: feat: x\n\n#### Which issue(s) this PR fixes:\nIssue o/r#1\n"') bash "$SCRIPT" o/r#7)
+has "$out" "body: DRAFT PREAMBLE posted: # o/r#7 body (draft) | Title: feat: x"
+check "a posted draft heading and title line are reported" $?
+
+out=$(FAKE_PR=$(body_pr '"#### Which issue(s) this PR fixes:\nIssue o/r#1\n\n#### What this PR does\nTitle case is fine here.\n"') bash "$SCRIPT" o/r#7)
+! has "$out" "DRAFT PREAMBLE"
+check "a body that starts with the template has no preamble" $?
+
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"
   exit 1

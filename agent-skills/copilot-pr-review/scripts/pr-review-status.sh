@@ -49,6 +49,12 @@ for arg in "$@"; do
           else . end)
       | (if .cur then .done + [.cur] else .done end)
       | map(select(.text | test("^(Issue#?)?$")) | .title);
+    # Lines of a local draft that were posted with the body: a "(draft)"
+    # heading or a "Title" line before the first heading of the template.
+    def draft_preamble: split("\n")
+      | (map(test("^#{2,6} |^<!--")) | index(true)) as $start
+      | .[0:($start // 0)]
+      | map(select(test("^#+ .*\\(draft\\)\\s*$|^Title\\b")));
     .data.repository.pullRequest as $pr
     | ($pr.commits.nodes[-1].commit.tree.oid // null) as $head_tree
     | def against_head:
@@ -59,6 +65,8 @@ for arg in "$@"; do
     "== \($pr.url)  head \($pr.headRefOid[0:8])\(if $pr.isDraft then "  (draft)" else "" end)",
       ( ($pr.body // "") | empty_sections
         | if length > 0 then "body: empty sections: " + join("; ") else "body: no empty section" end ),
+      ( ($pr.body // "") | draft_preamble
+        | if length > 0 then "body: DRAFT PREAMBLE posted: " + join(" | ") else empty end ),
       ( [$pr.reviews.nodes[] | select(.author.login | is_copilot)] | last
         | if . == null then "copilot: no review"
           else "copilot: \(.submittedAt) on \(.commit.oid[0:8])\(against_head): "
