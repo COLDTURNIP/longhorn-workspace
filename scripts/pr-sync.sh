@@ -127,8 +127,8 @@ if [ -z "$number" ]; then
   meta_set number "$number"
 fi
 
-json=$(gh pr view "$number" -R "$repo" --json title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,body,url) ||
-  { echo "pr-sync: cannot read $repo#$number" >&2; exit 2; }
+json=$(gh pr view "$number" -R "$repo" --json title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,body,url 2>"$tmp/gh.err") ||
+  { cat "$tmp/gh.err" >&2; echo "pr-sync: cannot read $repo#$number" >&2; exit 2; }
 jq -r .body <<<"$json" > "$tmp/remote.raw"; normalize "$tmp/remote.raw" "$tmp/remote"
 remote_title=$(jq -r .title <<<"$json")
 meta_set url "$(jq -r .url <<<"$json")"
@@ -165,7 +165,7 @@ fi
 if [ "$todo" -eq 1 ]; then
   gh pr edit "$number" -R "$repo" --title "$title" --body-file "$tmp/body" >/dev/null ||
     { echo "pr-sync: gh pr edit failed" >&2; write_file; exit 2; }
-  gh pr view "$number" -R "$repo" --json title,body > "$tmp/after.json" || { echo "pr-sync: cannot read back $repo#$number" >&2; exit 2; }
+  gh pr view "$number" -R "$repo" --json title,body > "$tmp/after.json" 2>"$tmp/gh.err" || { echo "pr-sync: cannot read back $repo#$number" >&2; exit 2; }
   jq -r .body "$tmp/after.json" > "$tmp/after.raw"; normalize "$tmp/after.raw" "$tmp/after"
   if ! cmp -s "$tmp/after" "$tmp/body" || [ "$(jq -r .title "$tmp/after.json")" != "$title" ]; then
     echo "pr-sync: GitHub does not show the local title and body after the edit" >&2; write_file; exit 1
