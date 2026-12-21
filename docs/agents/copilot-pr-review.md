@@ -3,6 +3,27 @@
 `skill://copilot-pr-review` runs the general loop. This file adds the rules of
 this workspace; where they differ, this file wins.
 
+## Scope
+
+The loop runs on each pull request of ours, with these exceptions:
+
+- `longhorn/website`: no Copilot review. This repository holds only
+  documentation.
+- `longhorn/longhorn`: Copilot review only when the pull request changes a
+  Helm chart, a manifest, or a build file: a file under `chart/`, `deploy/`,
+  or `uninstall/`, or a `Makefile` or `*.mk` file. A pull request that
+  changes only other files (for example a LEP under `enhancements/`, or a
+  document) gets no Copilot review. When a pull request changes files of
+  the two groups, the loop runs on all of the pull request.
+
+Make the decision again after each push, from the files of the full pull
+request: `gh pr diff <number> -R longhorn/<repository> --name-only`.
+
+For a pull request without Copilot review, do not request a review and do
+not wait for it: steps 1 to 4 do not apply. The fold of step 5 occurs when
+no human review is in progress, and the Human review round applies. If
+Copilot reviews the pull request anyway, do steps 2 to 4 for its threads.
+
 ## Targets and scripts
 
 - Run the scripts from the workspace root through their entry points:
