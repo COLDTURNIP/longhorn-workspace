@@ -10,8 +10,8 @@ The loop runs on each pull request of ours, with these exceptions:
 - `longhorn/website`: no Copilot review. This repository holds only
   documentation.
 - `longhorn/longhorn`: Copilot review only when the pull request changes a
-  Helm chart, a manifest, or a build file: a file under `chart/`, `deploy/`,
-  or `uninstall/`, or a `Makefile` or `*.mk` file. A pull request that
+  Helm chart, a manifest, or a script: a file under `chart/`, `deploy/`,
+  `uninstall/`, or `scripts/`. A pull request that
   changes only other files (for example a LEP under `enhancements/`, or a
   document) gets no Copilot review. When a pull request changes files of
   the two groups, the loop runs on all of the pull request.
