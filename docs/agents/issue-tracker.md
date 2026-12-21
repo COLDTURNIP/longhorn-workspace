@@ -24,7 +24,9 @@ are the Copilot writes of `skill://copilot-pr-review` on our pull requests,
 made through `agent-skills/copilot-pr-review/scripts/pr-copilot.sh`:
 `request` after each push (it runs `gh pr edit <n> -R longhorn/<repository>
 --add-reviewer @copilot`), and `reply` to and resolve a Copilot thread (see
-`repo/AGENTS.md`).
+`repo/AGENTS.md`). A create of a pull request, or an update of its title or
+body, goes through `scripts/pr-sync.sh --apply` after the user's yes for that
+pull request (`repo/AGENTS.md`).
 
 ## Local layout
 
