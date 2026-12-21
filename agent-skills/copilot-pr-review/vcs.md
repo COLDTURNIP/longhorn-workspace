@@ -44,3 +44,20 @@ branch. Run the project's gates before each push, the fold push included.
   3. `git rev-parse "$old^{tree}" "HEAD^{tree}"` must print the same id twice.
   4. Run the gates, then
      `git push --force-with-lease=<branch>:"$old" <remote> <branch>`.
+
+## Rebase or fold onto a new base: compare the feature diffs
+
+A rebase, or a fold that also moves the base, cannot keep the tree. Check
+that the feature change stays the same instead. `<old-base>..<old-head>` and
+`<new-base>..<new-head>` are the feature commits before and after; leave out
+the paths that may change on purpose (for example a dependency pin):
+
+```sh
+x=(-- . ':!vendor' ':!go.mod' ':!go.sum')
+diff <(git diff <old-base> <old-head> "${x[@]}" | grep -Ev '^(index|@@)') \
+     <(git diff <new-base> <new-head> "${x[@]}" | grep -Ev '^(index|@@)')
+```
+
+No output means the same change. Every remaining hunk is a planned fix or a
+conflict resolution: name each one in the report. For the excluded paths,
+show `git diff <old-head> <new-head> -- <path>` and explain it.
