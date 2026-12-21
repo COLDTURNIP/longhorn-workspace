@@ -282,6 +282,7 @@ init_repo() {
         else
             info "[DRY-RUN] cd \"$target_path\" && preserve existing origin remote (if present)"
         fi
+        info "[DRY-RUN] cd \"$target_path\" && add /.dapper to .git/info/exclude (if missing)"
         if command -v jj >/dev/null 2>&1; then
             info "[DRY-RUN] cd \"$target_path\" && jj git init --colocate ."
             if [ -n "$origin_repo_url" ]; then
@@ -357,6 +358,16 @@ init_repo() {
 
         if git remote get-url origin >/dev/null 2>&1; then
             has_origin_remote=true
+        fi
+
+        # Release branches up to v1.11.x (and sparse-tools) still download
+        # the dapper binary .dapper into the checkout root. Keep it out of
+        # git and jj.
+        if ! grep -qxF '/.dapper' .git/info/exclude 2>/dev/null; then
+            mkdir -p .git/info
+            if ! run_cmd "printf '%s\\n' '/.dapper' >> .git/info/exclude"; then
+                warn "[$entry] unable to add /.dapper to .git/info/exclude"
+            fi
         fi
 
         if command -v jj >/dev/null 2>&1; then
