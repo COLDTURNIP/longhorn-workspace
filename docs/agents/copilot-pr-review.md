@@ -26,11 +26,11 @@ Copilot reviews the pull request anyway, do steps 2 to 4 for its threads.
 
 ## Targets and scripts
 
-- Run the scripts from the workspace root through their entry points:
-  `bash scripts/pr-review-status.sh`, `scripts/pr-threads.sh`,
-  `scripts/pr-copilot.sh`. They read `<repository>#<number>` as
-  `longhorn/<repository>#<number>`; the workspace root is a different
-  repository. A fork needs its owner: `COLDTURNIP/<repository>#<number>`.
+- Write each target with its owner: `longhorn/<repository>#<number>`. The
+  workspace root is a different repository, so a target without an owner
+  resolves to the wrong one.
+- Run the scripts from the workspace root:
+  `bash agent-skills/copilot-pr-review/scripts/<script> ...`.
 - The root `AGENTS.md` allows a reply to and a resolve of a Copilot thread
   with `pr-copilot.sh reply`, and `docs/agents/issue-tracker.md` allows the
   Copilot request. Every other GitHub write is a draft for the user.
