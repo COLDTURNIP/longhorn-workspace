@@ -18,11 +18,15 @@
 #   untracked no untracked file under agent-skills/, agents/, scripts/, or
 #             docs/agents/ in the working copy (jj tracks new files there
 #             only after `jj file track`)
+#   scripts   a tracked text file of <rev> names no workspace script that
+#             was removed or moved: a path scripts/<file> or
+#             agent-skills/<skill>/scripts/<file> that exists in the history
+#             of <rev> must also exist in its tree
 #
 # Exit codes: 0 all gates pass, 1 a gate fails, 2 usage error.
 set -euo pipefail
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,25p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 base=origin/main
 rev=HEAD
 while [ $# -gt 0 ]; do
@@ -102,6 +106,18 @@ if [ -n "$untracked" ]; then
   echo "FAIL  untracked: files that the push would miss (jj file track <path>):"; sed 's/^/        /' <<<"$untracked"; fail=1
 else
   echo "ok    untracked: no untracked file under the published paths"
+fi
+
+# scripts
+known=$(git log --format= --name-only "$rev" -- scripts agent-skills | grep -E '^(agent-skills/[^/]+/)?scripts/' | sort -u)
+missing=$(git grep -I -h -o -E '(agent-skills/[a-z0-9-]+/)?scripts/[A-Za-z0-9_./-]+\.(sh|py)' "$rev" -- . 2>/dev/null |
+  sort -u | grep -Fx -f <(printf '%s\n' "$known") | while read -r path; do
+    git cat-file -e "$rev:$path" 2>/dev/null || echo "$path"
+  done || true)
+if [ -n "$missing" ]; then
+  echo "FAIL  scripts: tracked files name removed or moved scripts:"; sed 's/^/        /' <<<"$missing"; fail=1
+else
+  echo "ok    scripts: no tracked file names a removed or moved script"
 fi
 
 exit $fail

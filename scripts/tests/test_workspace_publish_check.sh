@@ -61,5 +61,9 @@ done
 
 new_ws; mkdir -p "$W/agent-skills/new"; echo x > "$W/agent-skills/new/SKILL.md"; check "untracked skill file blocked" 1 run; rm -rf "$W"
 
+new_ws; commit_file scripts/old-tool.sh "echo"; git -C "$W" rm -q scripts/old-tool.sh; git -C "$W" -c user.email=t@example.com -c user.name=t commit -q -m rm; commit_file docs/agents/a.md "run bash scripts/old-tool.sh"; check "reference to a removed script blocked" 1 run; rm -rf "$W"
+new_ws; commit_file docs/agents/a.md "run bash scripts/test in the repository"; check "reference to a repository script allowed" 0 run; rm -rf "$W"
+new_ws; commit_file docs/agents/a.md "run bash scripts/workspace-publish-check.sh"; check "reference to an existing script allowed" 0 run; rm -rf "$W"
+
 printf '%d passed, %d failed\n' "$pass" "$failed"
 [ "$failed" -eq 0 ]
