@@ -21,7 +21,8 @@
 #   scripts   a tracked text file of <rev> names no workspace script that
 #             was removed or moved: a path scripts/<file> or
 #             agent-skills/<skill>/scripts/<file> that exists in the history
-#             of <rev> must also exist in its tree
+#             of <rev> must also exist in its tree (a bare scripts/<file> in
+#             a skill file is relative to the skill directory)
 #
 # Exit codes: 0 all gates pass, 1 a gate fails, 2 usage error.
 set -euo pipefail
@@ -109,9 +110,16 @@ else
 fi
 
 # scripts
+# A bare scripts/<file> in a file under agent-skills/<skill>/ is relative to
+# that skill directory; elsewhere it is relative to the workspace root.
 known=$(git log --format= --name-only "$rev" -- scripts agent-skills | grep -E '^(agent-skills/[^/]+/)?scripts/' | sort -u)
-missing=$(git grep -I -h -o -E '(agent-skills/[a-z0-9-]+/)?scripts/[A-Za-z0-9_./-]+\.(sh|py)' "$rev" -- . 2>/dev/null |
-  sort -u | grep -Fx -f <(printf '%s\n' "$known") | while read -r path; do
+missing=$(git grep -I -o -E '(agent-skills/[a-z0-9-]+/)?scripts/[A-Za-z0-9_./-]+\.(sh|py)' "$rev" -- . 2>/dev/null |
+  sed "s/^$rev://" | while IFS=: read -r file path; do
+    case $path in
+      agent-skills/*) echo "$path" ;;
+      *) case $file in agent-skills/*/*) skill=${file#agent-skills/}; echo "agent-skills/${skill%%/*}/$path" ;; *) echo "$path" ;; esac ;;
+    esac
+  done | sort -u | grep -Fx -f <(printf '%s\n' "$known") | while read -r path; do
     git cat-file -e "$rev:$path" 2>/dev/null || echo "$path"
   done || true)
 if [ -n "$missing" ]; then
