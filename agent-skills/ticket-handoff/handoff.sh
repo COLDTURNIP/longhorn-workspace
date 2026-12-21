@@ -93,7 +93,7 @@ if [ "$dry" -eq 0 ]; then
 fi
 notify=${notify:-${HC_TERMINAL_ID:-<this terminal>}}
 
-prompt="/skill:$skill $ticket -- Handoff from the scoping session. Read $folder/STATUS.md first, then $folder/spec.md if it exists, the ticket, and the Comments section of the ticket."
+prompt="/skill:$skill $ticket -- Handoff from the scoping session. Read $folder/STATUS.md first, then $folder/decisions.md and $folder/spec.md if they exist, the ticket, and the Comments section of the ticket. When you finish, write the result of the ticket as one entry in STATUS.md; at the acceptance, the scoping session moves it to history.md."
 if [ "$verify" -eq 1 ]; then
   if [ ${#bases[@]} -gt 0 ]; then
     prompt+=" Verify:"
@@ -136,7 +136,7 @@ else
 fi
 prompt+=" Every live check you could not run goes into a 'Not verified' list in the ticket Comments."
 if [ "$verify" -eq 1 ]; then commits="commits none"; else commits="commits <short ids>"; fi
-prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), report to the scoping session by running exactly: hc send $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message with hc send $notify, saying what it is. Do not wait for a reply."
+prompt+=" When the ticket is completely finished (committed, pushed if allowed, STATUS.md and the ticket file updated), report to the scoping session by running exactly: hc send $notify \"$agent: ticket $number is finished, $commits. Please review.\" -- If you stop early because you are blocked or need a decision, send the same kind of message with hc send $notify, saying what it is. If hc send refuses because the scoping session is blocked (it has an open dialog), wait 60 seconds and send again, up to 30 times; never use --force. Do not wait for a reply."
 
 label="${key%%-[a-z]*} t$number"
 run_args=(--bg --json --name "$agent" --cwd "$PWD" --label "where=$label")

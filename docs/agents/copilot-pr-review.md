@@ -18,11 +18,11 @@ this workspace; where they differ, this file wins.
 
 ## Project notes
 
-The settled decisions are, in this order: the decision lines in the ticket
-`STATUS.md` (with their scope), `decision-log.md`, the LEP, and earlier
-replies on the pull request. The `Tracked:` line of `STATUS.md` lists the
-pull requests of the story. Write each new decision of a round to
-`STATUS.md`, and the final report to its `## Comments`.
+The settled decisions are, in this order: the ticket `decisions.md` (each
+with its scope), `decision-log.md`, the LEP, and earlier replies on the pull
+request. The `Tracked:` line of `STATUS.md` lists the pull requests of the
+story. Write each new decision of a round to `decisions.md`, and the final
+report to the ticket `## Comments`.
 
 ## Checking findings
 

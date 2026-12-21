@@ -109,11 +109,12 @@ Tell the user what you verified yourself, what you took on the agent's
 word, and which choices it made beyond the ticket text. Write the acceptance
 into the ticket `## Comments`.
 
-When you accept a ticket, update its own entry in `STATUS.md`: the agent
-left it as "awaiting acceptance" or "not pushed". In the same line, state
-that the ticket is accepted and pushed, with the pushed heads. With
-`--shared-status`, change only that line, and read the file again right
-before the edit.
+When you accept a ticket, move its entry from `STATUS.md` to the end of
+`history.md` (`ticket/AGENTS.md`), marked accepted and pushed, with the
+pushed heads; the agent left it as "awaiting acceptance" or "not pushed".
+In `STATUS.md`, keep only the changed code location, current state, and next
+step. With `--shared-status`, change only that entry, and read the file again
+right before the edit.
 
 A blocked agent waits for a decision. Ask the user, write the decision into
 the ticket Comments, then tell the agent: `hc send <agent> "<decision; see

@@ -50,14 +50,25 @@ Tracked: longhorn/longhorn#<issue> longhorn/<repository>#<pr> ...
   checkout path (`repo/<name>` or `worktree/<key>/<name>`), bookmark or
   branch, base, and remote. List every repository, also one outside the
   ticket's worktree set.
-- **Current state**: heads, PRs, merge state, verification results, decisions.
+- **Current state**: one line per open pull request or work item: head,
+  review and Copilot state, what blocks it. Not the history of how it got
+  there.
 - **Next steps**: what is waiting, and on whom.
 - **Live documents**: `path: purpose` for each file that is still current;
   older files stay in place as history.
 
 `STATUS.md` holds the current state only, because a resuming agent acts on
-what it reads there. When a decision or a design is superseded, move its text
-to `decision-log.md` in the same edit and leave one line that points to it.
+what it reads there. Two files beside it hold the rest:
+
+- `decisions.md`: each user decision that still applies, one entry each:
+  date, the decision, its scope (files, objects, or cases it covers), and
+  where the user gave it. A resuming agent reads it after `STATUS.md`. When
+  a decision or a design is superseded, move its entry to `decision-log.md`
+  in the same edit.
+- `history.md`: append-only record of finished work, newest last: each
+  accepted ticket (heads, what was checked, what was not verified), each
+  review round, each merge. When you accept a ticket, append its record here
+  and keep only the changed code location and next step in `STATUS.md`.
 
 Update `STATUS.md` at each milestone: a push, a verification result, a user
 decision, an upstream change. `scripts/gh-activity.sh --status` reads its
