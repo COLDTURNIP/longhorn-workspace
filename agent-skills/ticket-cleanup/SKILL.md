@@ -34,8 +34,9 @@ is not authorization to remove existing tickets.
    has been reclaimed.
 3. Present the candidates and obtain approval for permanent deletion at that
    root and age, unless the user already explicitly authorized that scope. Stop
-   ticket writers and unmount anything inside the selected trees. Repeat the
-   same invocation with `--delete` instead of `--dry-run` only after approval:
+   ticket writers and precedent writers, and unmount anything inside the
+   selected trees. Repeat the same invocation with `--delete` instead of
+   `--dry-run` only after approval:
 
    ```bash
    bash agent-skills/ticket-cleanup/ticket_cleanup.sh --older-than '90 days' --delete
@@ -47,6 +48,7 @@ is not authorization to remove existing tickets.
    path list rather than the root/age policy, stop and reconcile any new
    candidates before deleting. Do not run concurrently with ticket updates.
 4. Report the cutoff, deleted or would-delete paths, summary, and exit status.
+   Also report each entry that a precedent link keeps, with the linking files.
    Exit 1 means some checks or removals failed; valid candidates may already
    have been removed. Inspect partial failures rather than broadening deletion.
 
@@ -59,6 +61,20 @@ is not authorization to remove existing tickets.
 - A GitHub issue must be explicitly `closed`. Open issues, pull requests,
   missing issues, authentication/rate-limit/network failures, and unexpected
   responses are retained. GitHub operations are read-only.
+- A precedent link keeps an entry. The script reads each regular file in the
+  workspace's `docs/decisions/` (the workspace is the parent of the ticket
+  root). It does not read `.jj` and `.git`. When a file contains
+  `ticket/<entry>` as a full path component, the script keeps the entry in
+  `--dry-run` and in `--delete`. Sentence punctuation and Markdown emphasis
+  (`.`, `_`, `*`, `~`) after the entry name do not stop the match, but
+  `<entry>.md` and `<entry>+copy` are other names. The `KEEP` line names the
+  linking files, for example `LH-001.md` for the precedent `LH-001`.
+- The script asks no question about a linked entry and does not query GitHub
+  for it. The user deletes such an entry by hand if necessary. The script
+  checks the links again immediately before each deletion. When
+  `docs/decisions/` is absent, the behavior does not change. When the script
+  cannot read `docs/decisions/` or a file in it, it keeps the entry and
+  writes an `ERROR` line that names the failed check.
 - Inactivity is based on the newest **mtime** in the entire local tree,
   including the top-level entry, hidden descendants, directories, and symlinks
   themselves. This captures ordinary additions and removals as well as file

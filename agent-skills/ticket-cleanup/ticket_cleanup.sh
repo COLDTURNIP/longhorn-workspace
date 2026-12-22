@@ -28,8 +28,13 @@ Examples (from the workspace root):
 
 Requires Bash 4+, gh with GitHub access, and GNU coreutils/findutils plus awk.
 Open issues, pull requests, failed lookups, symlink entries, and entries with
-unreadable or different-device subtrees are retained. No symlinks are followed.
-Run while ticket writers and mounts are inactive; checks are not atomic with rm.
+unreadable or different-device subtrees are retained. No symlinks in ticket
+trees are followed. Entries that a file in the workspace's docs/decisions/
+names as ticket/<entry> are retained, and the output names the linking files.
+Symlinks on the path to docs/decisions/ are followed, not inside it. A failed
+check of docs/decisions/ retains the entry.
+Run while ticket writers, precedent writers, and mounts are inactive; checks
+are not atomic with rm.
 Exit: 0 completed; 1 lookup/scan/deletion errors (possibly partial cleanup);
       2 invalid arguments; 3 missing prerequisites or unsafe ticket root.
 USAGE
@@ -90,6 +95,9 @@ ticket_root=$(realpath -e -- "$ticket_root") || fail 3 'Cannot resolve ticket ro
 [[ ${ticket_root##*/} == ticket && $ticket_root != /ticket ]] ||
     fail 3 'Refusing a root-level directory or a directory not named ticket'
 root_identity=$(stat --printf='%d:%i' -- "$ticket_root") || fail 3 'Cannot stat ticket root'
+# Precedents of the workspace link to ticket folders as evidence. The ticket
+# root's parent is the workspace, also with an explicit --ticket-root.
+decisions_dir=${ticket_root%/*}/docs/decisions
 
 # Freeze one cutoff for the run, including rechecks. Absolute UTC input avoids
 # daylight-saving transitions; relative months/years follow GNU date semantics.
@@ -125,6 +133,94 @@ latest_mtime() {
             }'
 }
 
+# Print "found" when the input names ticket/<entry> as a whole path component,
+# else "none". The input is joined into one string, so that an entry name with a
+# newline also matches. A name character must not come before "ticket/". After
+# the name, a run of ".", "_", "*", or "~" (sentence punctuation or Markdown
+# emphasis) can follow, and then no name character. A name such as <entry>.md
+# or <entry>+copy is a different name.
+link_program='
+{ text = text $0 "\n" }
+END {
+    target = ENVIRON["TARGET"]; size = length(target); offset = 0; found = 0
+    while (!found && (at = index(substr(text, offset + 1), target)) > 0) {
+        start = offset + at
+        before = start > 1 ? substr(text, start - 1, 1) : ""
+        rest = substr(text, start + size)
+        match(rest, /^[._*~]*/)
+        after = substr(rest, RLENGTH + 1, 1)
+        if (before !~ /[A-Za-z0-9.+-]/ && after !~ /[A-Za-z0-9+-]/)
+            found = 1
+        offset = start
+    }
+    print found ? "found" : "none"
+}'
+
+# Return 0 only when stat confirms that the path does not exist. Other lookup
+# failures (for example, a path that is too long) do not confirm absence.
+confirmed_absent() {
+    local error
+    [[ ! -e $1 && ! -L $1 ]] || return 1
+    error=$(stat -- "$1" 2>&1 >/dev/null) && return 1
+    # Match the end of the message: the path itself can contain these words.
+    [[ $error == *': No such file or directory' ]]
+}
+
+# Set link_files to the quoted paths, relative to docs/decisions/, of the files
+# that name ticket/<entry>. When the check is incomplete, set link_error and
+# return 1, so that the caller retains the entry.
+find_precedent_links() {
+    local target="ticket/$1" docs_dir=${decisions_dir%/*} file result
+    local scan_status=''
+    link_files='' link_error=''
+    confirmed_absent "$docs_dir" && return 0
+    if [[ ! -d $docs_dir || ! -x $docs_dir ]]; then
+        link_error="cannot search $(printf '%q' "$docs_dir")"
+        return 1
+    fi
+    confirmed_absent "$decisions_dir" && return 0
+    if [[ ! -d $decisions_dir || ! -r $decisions_dir || ! -x $decisions_dir ]]; then
+        link_error="$(printf '%q' "$decisions_dir") is not a readable directory"
+        return 1
+    fi
+    if ! command -v sort >/dev/null 2>&1; then
+        link_error='missing command: sort'
+        return 1
+    fi
+    while IFS= read -r -d '' file; do
+        # find prints paths that start with decisions_dir, never "status:".
+        if [[ $file == status:* ]]; then
+            scan_status=${file#status:}
+            continue
+        fi
+        if ! result=$(TARGET=$target awk "$link_program" < "$file" 2>/dev/null) ||
+            [[ $result != found && $result != none ]]; then
+            link_error="cannot read $(printf '%q' "$file")"
+            return 1
+        fi
+        [[ $result == found ]] || continue
+        link_files+="${link_files:+ }$(printf '%q' "${file#"$decisions_dir"/}")"
+    done < <(find -H "$decisions_dir" -mindepth 1 \( -name .jj -o -name .git \) -prune \
+                 -o -type f -print0 2>/dev/null | sort -z
+             printf 'status:%s:%s\0' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+    if [[ $scan_status != 0:0 ]]; then
+        link_error="cannot list the files in $(printf '%q' "$decisions_dir")"
+        return 1
+    fi
+}
+
+# Report and return 0 when docs/decisions/ links to the entry or the check fails.
+retained_by_link() {
+    if ! find_precedent_links "$name"; then
+        report ERROR "cannot check precedent links: $link_error; retained"
+        errors=$((errors + 1))
+        return 0
+    fi
+    [[ -n $link_files ]] || return 1
+    report KEEP "linked from docs/decisions ($link_files); delete by hand if needed"
+    # Keep the entry also when the report cannot be written.
+    return 0
+}
 is_old() {
     awk -v latest="$1" -v cutoff="$cutoff" 'BEGIN { exit !(latest < cutoff) }'
 }
@@ -154,6 +250,7 @@ for entry in "$ticket_root"/*; do
         errors=$((errors + 1))
         continue
     fi
+    retained_by_link && continue
     if [[ -z ${states[$issue]+present} ]]; then
         if ! state=$(query_issue "$issue"); then state=ERROR; fi
         states[$issue]=$state
@@ -211,6 +308,7 @@ for entry in "$ticket_root"/*; do
         report KEEP 'local tree became active during cleanup'
         continue
     fi
+    retained_by_link && continue
     eligible=$((eligible + 1))
     if rm -rf --one-file-system --preserve-root=all -- "$entry"; then
         report DELETED 'closed and inactive'

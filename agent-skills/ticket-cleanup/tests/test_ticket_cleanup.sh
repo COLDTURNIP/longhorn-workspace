@@ -256,4 +256,114 @@ contains 'eligible=1 deleted=0'
 exists "$root/lh-1-default-root"
 pass 'workspace discovery works from inside a ticket without using the real workspace'
 
+# The script writes paths with printf %q.
+quoted() { printf '%q' "$1"; }
+new_case
+decisions=$case_root/docs/decisions
+mkdir -p "$decisions/.jj"
+newline_name=$'lh-8-new\nline'
+ticket lh-1-linked 1
+ticket lh-2-unlinked 2
+ticket lh-3-two-links 3
+ticket lh-4-prefix 4
+ticket lh-5-jj-only 5
+ticket lh-6-period 6
+ticket lh-7-other-path 7
+ticket "$newline_name" 8
+ticket lh-9-emphasis 9
+ticket lh-10-main 10
+ticket lh-11-plus 11
+printf 'Evidence: ticket/lh-1-linked/report.md\n' > "$decisions/LH-001.md"
+printf -- '- [evidence](ticket/lh-3-two-links)\n' > "$decisions/LH-002.md"
+printf 'See ticket/lh-3-two-links/ and ticket/lh-4-prefix-longer/.\n' > "$decisions/INDEX.md"
+printf 'ticket/lh-5-jj-only/\n' > "$decisions/.jj/store"
+printf 'See ticket/lh-6-period.\nnoticket/lh-7-other-path/\nticket/%s/\n' "$newline_name" > "$decisions/LH-003.md"
+printf 'See _ticket/lh-9-emphasis_ and ticket/lh-10-main+copy/ and other+ticket/lh-11-plus/\n' > "$decisions/LH-004.md"
+keep_1="KEEP issue=1 path=$(quoted "$root/lh-1-linked") linked from docs/decisions (LH-001.md); delete by hand"
+keep_3="KEEP issue=3 path=$(quoted "$root/lh-3-two-links") linked from docs/decisions (INDEX.md LH-002.md); delete by hand"
+keep_6="KEEP issue=6 path=$(quoted "$root/lh-6-period") linked from docs/decisions (LH-003.md); delete by hand"
+run_cleanup --dry-run
+expect_status 0
+contains "$keep_1"; contains "$keep_3"; contains "$keep_6"
+contains "WOULD_DELETE issue=2 path=$(quoted "$root/lh-2-unlinked")"
+contains 'eligible=6 deleted=0 retained=5'
+run_cleanup --delete
+expect_status 0
+contains "$keep_1"; contains "$keep_3"; contains "$keep_6"
+contains 'eligible=6 deleted=6 retained=5'
+for name in lh-1-linked lh-3-two-links lh-6-period "$newline_name" lh-9-emphasis; do exists "$root/$name"; done
+for name in lh-2-unlinked lh-4-prefix lh-5-jj-only lh-7-other-path lh-10-main lh-11-plus; do absent "$root/$name"; done
+for number in 1 3 6 8 9; do
+    [[ ! -f $TEST_CONTROL/calls-$number ]] || fail "Looked up linked entry $number"
+done
+pass 'folders that docs/decisions links to are kept in dry-run and delete; unlinked folders are deleted'
+
+new_case
+mkdir -p "$case_root/docs/decisions" "$case_root/bin"
+ticket lh-1-link-during-run 1
+ticket lh-2-no-link 2
+# Add a link after discovery: the fresh GitHub lookup before deletion writes it.
+cat > "$case_root/bin/gh" <<'FAKE_GH_LINK'
+#!/usr/bin/env bash
+set -euo pipefail
+"$SHARED_FAKE_GH" "$@"
+if [[ $(< "$TEST_CONTROL/calls-1") == 2 ]]; then
+    printf 'ticket/lh-1-link-during-run/\n' > "$LINK_FILE"
+fi
+FAKE_GH_LINK
+chmod +x "$case_root/bin/gh"
+SHARED_FAKE_GH=$TEMP/bin/gh LINK_FILE=$case_root/docs/decisions/LH-009.md \
+    PATH="$case_root/bin:$PATH" run_cleanup --delete
+expect_status 0
+contains "KEEP issue=1 path=$(quoted "$root/lh-1-link-during-run") linked from docs/decisions (LH-009.md)"
+contains 'deleted=1'
+exists "$root/lh-1-link-during-run"; absent "$root/lh-2-no-link"
+pass 'precedent links are checked again immediately before each deletion'
+
+failed_link_check() {
+    run_cleanup --delete
+    expect_status 1
+    contains "$1"
+    contains 'deleted=0 retained=2 errors=2'
+    exists "$root/lh-1-check-failed"; exists "$root/lh-2-check-failed"
+}
+new_case
+mkdir -p "$case_root/docs"
+printf 'not a directory\n' > "$case_root/docs/decisions"
+ticket lh-1-check-failed 1; ticket lh-2-check-failed 2
+failed_link_check "cannot check precedent links: $(quoted "$case_root/docs/decisions") is not a readable directory; retained"
+if ((EUID != 0)); then
+    new_case
+    mkdir -p "$case_root/docs/decisions"
+    printf 'ticket/lh-1-check-failed/\n' > "$case_root/docs/decisions/LH-001.md"
+    ticket lh-1-check-failed 1; ticket lh-2-check-failed 2
+    chmod 000 "$case_root/docs"
+    failed_link_check "cannot check precedent links: cannot search $(quoted "$case_root/docs"); retained"
+    chmod 755 "$case_root/docs"
+fi
+new_case
+mkdir -p "$case_root/docs/decisions" "$case_root/bin"
+printf 'ticket/lh-1-check-failed/\n' > "$case_root/docs/decisions/LH-001.md"
+ticket lh-1-check-failed 1; ticket lh-2-check-failed 2
+REAL_AWK=$(command -v awk)
+printf '#!/usr/bin/env bash\n[[ -z ${TARGET:-} ]] || exit 2\nexec %q "$@"\n' "$REAL_AWK" > "$case_root/bin/awk"
+chmod +x "$case_root/bin/awk"
+PATH="$case_root/bin:$PATH" failed_link_check "cannot check precedent links: cannot read $(quoted "$case_root/docs/decisions/LH-001.md"); retained"
+rm -- "$case_root/bin/awk"
+REAL_SORT=$(command -v sort)
+printf '#!/usr/bin/env bash\n%q "$@"\nexit 2\n' "$REAL_SORT" > "$case_root/bin/sort"
+chmod +x "$case_root/bin/sort"
+PATH="$case_root/bin:$PATH" failed_link_check "cannot check precedent links: cannot list the files in $(quoted "$case_root/docs/decisions"); retained"
+rm -- "$case_root/bin/sort"
+new_case
+mkdir -p "$case_root/bin"
+ticket lh-1-check-failed 1; ticket lh-2-check-failed 2
+# A lookup that fails for a reason other than "No such file or directory" (for
+# example, a path that is too long) does not confirm that docs/ is absent.
+REAL_STAT=$(command -v stat)
+printf '#!/usr/bin/env bash\nif [[ ${!#} == */docs ]]; then\n    printf "stat: File name too long\\n" >&2\n    exit 1\nfi\nexec %q "$@"\n' "$REAL_STAT" > "$case_root/bin/stat"
+chmod +x "$case_root/bin/stat"
+PATH="$case_root/bin:$PATH" failed_link_check "cannot check precedent links: cannot search $(quoted "$case_root/docs"); retained"
+pass 'a failed check of docs/decisions retains each entry and reports what failed'
+
 printf 'All %d test groups passed (offline; temporary fixtures only).\n' "$checks"
