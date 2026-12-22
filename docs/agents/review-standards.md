@@ -36,6 +36,11 @@ The same holds inside one repository: a new type that copies the fields of
 an existing type, and a new function that an existing function of the
 package or of an imported library already is, are findings.
 
+New logic goes where the repository already puts logic of the same kind,
+and a new retry uses the retry pattern that the repository already uses.
+Structured data (JSON, YAML, a command output with a defined format) is read
+with a parser; string operations that parse structured data are a finding.
+
 ## Reviewer intent
 
 When a reviewer points at existing code, read the request as "use that
@@ -78,7 +83,15 @@ in the repository and in the sibling repositories that vendor it.
   finding is "add the parameter to `Foo`". When another repository calls
   `Foo`, `Foo` stays as a wrapper and gets a `Deprecated:` paragraph.
 - A function with one caller that only passes its arguments on: finding,
-  fold it into the caller.
+  fold it into the caller. A helper with one caller that holds real logic
+  and names one concept stays.
+- The same logic in two or more places: finding, extract it into one
+  function.
+- A function that does work that its name does not say: finding, split it.
+- New code uses the direct form: less nesting, and cases of the same kind
+  in one group. Upstream lines stay as "Smallest diff" says. A finding that
+  proposes a shorter form states the inputs for which the two forms give
+  the same result.
 - A check for a state that another check already prevents: finding; name
   that check.
 - A value that one path computes two times: finding, compute it one time
@@ -88,6 +101,10 @@ in the repository and in the sibling repositories that vendor it.
   into a new function.
 
 ## Tests
+
+For each function whose behavior changes, the diff adds new rows to its
+test table for the new behavior. An existing row changes only as the hard
+guardrail in the root `AGENTS.md` allows.
 
 For each new test, write the claim that it proves: "when <production
 function> does <wrong thing>, this test fails". A test with no such claim
@@ -124,14 +141,40 @@ is a finding. Then check:
   two different texts.
 - A decision that an operator must find in a support bundle (which address,
   which mode, which fallback) is logged one time, where the code makes it.
+- The log level fits the event: compare it with the level that the
+  repository uses for an event of the same kind. The log fields identify the
+  object (for example the name of the volume and of the node).
+- A condition that is not obvious, and a known limit, get a one-line comment
+  that says why.
 - A new name is clearly different from the nearest existing name, and says
   what the thing is to its caller.
 - A sentence in the commit message or in the pull request body that says
   what the code does is a claim. Check each claim against the diff; a false
   claim is a finding.
+- Posted text (a commit message, a pull request title or body, a reply
+  draft) has no tool references (`skill://`), no workspace paths (`repo/`,
+  `worktree/`, `ticket/`), and no draft headers.
 
-## Race windows
+## Error paths
 
+- Each error is returned, logged, or handled. An error that is lost,
+  overwritten before its check, or shadowed so that a check reads another
+  error is a finding.
+- A wrap adds context to the inner error. A wrap that only repeats the
+  inner error is a finding.
+- Return an error or use a fallback. An assert or a panic where one of the
+  two is possible is a finding.
+- A value that can be nil, empty, or absent (a pointer, a map entry, a
+  list, an optional field) has a guard before each use that cannot handle
+  that value.
+
+## Runtime cases
+
+- For each new path, list the states that it can meet: an unknown state, a
+  failure after a partial update, a concurrent operation, and a zero match.
+  Each state is handled, or a named precondition prevents it. Cite the code
+  that enforces the precondition on this path; a precondition that this
+  path does not enforce is a finding.
 - A finding about a race (a writer that runs between two steps of the
   change) names the window as a class: the two steps, and every object and
   every point in time that a writer can reach in it, for example each file
@@ -139,6 +182,25 @@ is a finding. Then check:
   Report the whole class in one finding, so that the fix closes all of it
   in one round. A finding that names one object of a wider window is
   incomplete.
+
+## User-facing documentation
+
+Apply this section to each changed text that a user reads (a doc page, a
+chart README, a setting description, a release note) and to each change of
+user-facing behavior.
+
+- Say what the user sees, the prerequisites, each disruptive step (for
+  example a detach, a restart, or a downtime), and the scope of the change.
+- A change of user-facing behavior gets an important note in the user
+  documentation.
+
+## Companion updates
+
+For each changed setting, chart value, CRD, or doc page, list each
+companion and check it: the other versions of the doc page, the chart and
+its README, the settings reference, the examples, and the sibling
+repository that has a copy or a user of the change. A companion that needs
+the change and does not get it is a finding.
 
 ## Design scope
 
@@ -152,3 +214,8 @@ The Spec axis and a design-document review apply this section.
   and the existing Longhorn behavior of the same kind (for example, how
   another setting of the same category takes effect). A mechanism with no
   stated reason to differ from them is a finding.
+- For each new mechanism in the diff, also name the simplest alternative:
+  for example an existing data source, a simple ignore, a reversal at
+  teardown, or another pull request.
+- The text of an accepted design document stays. A change after the
+  acceptance goes into a new dated update section.
