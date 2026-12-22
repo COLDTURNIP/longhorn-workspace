@@ -42,11 +42,14 @@
 # (a "(draft)" heading or a "Title" line): such text belongs in the front
 # matter or in the ticket.
 #
+# The body must not hold skill:// or a workspace path (repo/, worktree/,
+# ticket/): a reader on GitHub cannot resolve them.
+#
 # Exit codes: 0 done (or no change), 1 refused (remote change, bad file,
 # check failed), 2 usage or gh error.
 set -euo pipefail
 
-usage() { sed -n '2,44p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,47p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 file="" apply=0 force_body=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -108,6 +111,17 @@ preamble=$(awk '/^#{2,6} |^<!--/ { exit } { print }' "$tmp/body" | grep -E '^#+ 
 if [ -n "$preamble" ]; then
   echo "pr-sync: the body starts with draft notes; move them to the front matter or the ticket:" >&2
   sed 's/^/  /' <<<"$preamble" >&2; exit 1
+fi
+# A path counts only at the start of a word or after ./, so spdk_repo/ or
+# owner/repo/ do not match. Keep the expression equal to the one in
+# scripts/pre-push-check.sh.
+rc=0
+workspace_refs=$(grep -nE 'skill://|(^|[^[:alnum:]_./-])(\./)?(repo|worktree|ticket)/' "$tmp/body") || rc=$?
+if [ "$rc" -eq 0 ]; then
+  echo "pr-sync: the body names skill:// or a workspace path; use longhorn/<repository> or a public link:" >&2
+  sed 's/^/  /' <<<"$workspace_refs" >&2; exit 1
+elif [ "$rc" -ne 1 ]; then
+  echo "pr-sync: grep exit $rc in the workspace path check" >&2; exit 1
 fi
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 

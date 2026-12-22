@@ -79,6 +79,26 @@ for ref in "longhorn/longhorn#1" "Fix #12." "https://github.com/longhorn/longhor
 $SOB"
   expect "cross-reference fails: $ref" 1 "GitHub cross-reference" --repo "$r"
 done
+# The commits gate rejects a skill:// reference or a workspace path.
+i=0
+for ref in "Read skill://jj-vcs first." "See repo/longhorn-manager/controller." \
+  "Built in worktree/ws-1." "Notes: (ticket/lh-1-x/spec.md)" "See ./repo/longhorn-manager." \
+  "Notes: [spec](./ticket/lh-1-x/spec.md)"; do
+  i=$((i + 1)); r=$TMP/path-$i; new_repo "$r"
+  printf 'hello\n' > "$r/new.txt"
+  commit "$r" "feat: add new" "$ref
+
+$SOB"
+  expect "workspace reference fails: $ref" 1 "names skill:// or a workspace path" --repo "$r"
+done
+# The commits gate accepts text that only looks like a workspace path.
+r=$TMP/path-ok; new_repo "$r"
+printf 'hello\n' > "$r/new.txt"
+commit "$r" "feat: add new" "Build in /src/spdk_repo/spdk, as the o/repo/ tree shows.
+
+$SOB"
+expect "path-like text in the message passes" 0 "commits       ok" --repo "$r"
+
 # Non-ASCII commit message.
 r=$TMP/msg; new_repo "$r"
 printf 'hello\n' > "$r/new.txt"

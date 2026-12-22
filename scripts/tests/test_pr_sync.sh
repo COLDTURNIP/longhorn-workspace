@@ -107,6 +107,33 @@ bash "$SCRIPT" "$T/pr.md" >/dev/null 2>&1; rc=$?
 [ $rc -eq 1 ]
 check "a draft preamble in the body is refused" $?
 
+# The script rejects a skill:// reference or a workspace path in the body
+# before it edits or creates the pull request.
+for ref in "Read skill://jj-vcs first." "See repo/longhorn-manager/controller." \
+  "Built in worktree/ws-1." "Notes: (ticket/lh-1-x/spec.md)" "See ./repo/longhorn-manager." \
+  "Notes: [spec](./ticket/lh-1-x/spec.md)"; do
+  rm -f "$EDITS"; body="#### Body
+$ref"
+  remote "old" "$body"; draft 7 "new" "$body"
+  out=$(bash "$SCRIPT" "$T/pr.md" --apply 2>&1); rc=$?
+  [ $rc -eq 1 ] && [ "$(edits)" = 0 ] && [ "$(jq -r .title "$STATE")" = old ] &&
+    grep -q 'names skill:// or a workspace path' <<<"$out" && grep -qF -- "$ref" <<<"$out"
+  check "the script rejects a workspace reference in the body: $ref" $?
+done
+rm -f "$EDITS" "$STATE"; draft "" "feat: x" "#### Body
+See skill://jj-vcs."
+bash "$SCRIPT" "$T/pr.md" --apply >/dev/null 2>&1; rc=$?
+[ $rc -eq 1 ] && [ "$(edits)" = 0 ] && [ ! -f "$STATE" ]
+check "the script does not create a pull request with a workspace reference" $?
+
+# The script accepts text that only looks like a workspace path.
+rm -f "$EDITS"; body="#### Body
+Build in /src/spdk_repo/spdk, as the o/repo/ tree shows."
+remote "old" "$body"; draft 7 "new" "$body"
+bash "$SCRIPT" "$T/pr.md" --apply >/dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(edits)" = 1 ] && [ "$(jq -r .title "$STATE")" = new ]
+check "path-like text in the body passes" $?
+
 # Without a number: dry run shows the plan; apply creates and records the number.
 rm -f "$EDITS" "$STATE"; draft "" "feat: x" "#### Body
 new pr"

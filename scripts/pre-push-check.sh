@@ -9,7 +9,9 @@
 # HEAD and the upstream default branch, or against <git-rev>:
 #   working copy  no tracked change outside HEAD (it would not be pushed)
 #   commits       no merge commit, a Signed-off-by trailer, an ASCII message,
-#                 no GitHub issue or pull request cross-reference in the message
+#                 no GitHub issue or pull request cross-reference in the message,
+#                 no skill:// and no workspace path (repo/, worktree/,
+#                 ticket/) in the message
 #   review        <file> holds the record of the review of this tree, a line
 #                 "Review <repository> tree <first 8 digits of the tree id of
 #                 HEAD>: <result>". --no-review <reason> skips the gate and
@@ -30,7 +32,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '5,29p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,31p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
 repo="" base_arg="" review_file="" no_review=""
 while [ $# -gt 0 ]; do
@@ -110,7 +112,11 @@ fi
 untracked=$(g ls-files --others --exclude-standard | wc -l)
 [ "$untracked" -eq 0 ] || printf 'note: %s untracked file(s); the other gates read them too\n' "$untracked"
 
-# Commits: linear history, DCO signoff, ASCII-only message.
+# Commits: linear history, DCO signoff, ASCII-only message, no reference that
+# only the workspace can resolve. A path counts only at the start of a word or
+# after ./, so spdk_repo/ or owner/repo/ do not match. Keep the expression
+# equal to the one in scripts/pr-sync.sh.
+workspace_ref_re='skill://|(^|[^[:alnum:]_./-])(\./)?(repo|worktree|ticket)/'
 section "commits"
 if [ "$count" -eq 0 ]; then
   record commits FAIL "no commit between the base and HEAD"
@@ -135,9 +141,21 @@ else
       printf '%s: message is not ASCII-only\n%s\n' "${c:0:12}" "$out"
       commit_fail=1
     fi
+    set +e
+    out=$(printf '%s\n' "$msg" | grep -nE "$workspace_ref_re")
+    rc=$?
+    set -e
+    if [ "$rc" -eq 0 ]; then
+      printf '%s: message names skill:// or a workspace path; use longhorn/<repository> or a public link\n%s\n' \
+        "${c:0:12}" "$(sed 's/^/  /' <<<"$out")"
+      commit_fail=1
+    elif [ "$rc" -ne 1 ]; then
+      printf '%s: grep exit %s in the workspace path check\n' "${c:0:12}" "$rc"
+      commit_fail=1
+    fi
   done
   if [ "$commit_fail" -eq 0 ]; then
-    record commits ok "$count commit(s): linear, signed off, ASCII messages, no issue cross-reference"
+    record commits ok "$count commit(s): linear, signed off, ASCII messages, no issue cross-reference, no workspace path"
   else
     record commits FAIL "see the commits section"
   fi
