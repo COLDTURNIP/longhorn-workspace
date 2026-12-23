@@ -82,7 +82,10 @@ decision, an upstream change. `scripts/gh-activity.sh --status` reads its
 `STATUS.md` has one writer at a time. While a delegated session works on a
 ticket of the folder (`skill://ticket-handoff`), it owns `STATUS.md`; the
 delegating session writes only to the ticket file's `## Comments` and edits
-`STATUS.md` again after the delegated session has reported back.
+`STATUS.md` again after the delegated session has reported back. Exception:
+when the delegated session reports a background packet, the answer procedure
+of `skill://decision-packet` also writes the packet file and the status lines
+of the ticket file (`skill://ticket-handoff`, section 3).
 
 Research that cites code names the commit it read, and reads at the
 freshly fetched upstream default branch: a checkout parked on another

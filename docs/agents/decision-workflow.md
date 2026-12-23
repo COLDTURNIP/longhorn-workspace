@@ -59,6 +59,9 @@ under `repo/` or `worktree/`.
   "needs decision" line with the `hc send` command of its brief.
 - Packet files are workspace local: `.gitignore` keeps `ticket/*` out of
   the workspace repository.
+- `skill://ticket-cleanup` keeps a ticket folder with decision work that
+  waits: a status file with `needs-decision`, a packet file with no
+  `## Decision` section, or an S1 notice.
 
 ## Evidence gate
 
