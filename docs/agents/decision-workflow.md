@@ -43,3 +43,63 @@ under `repo/` or `worktree/`.
 - One line for each known future design of the team:
   `- <title> [<area tag>...] <planned|in-progress> <public link> (updated <YYYY-MM-DD>)`.
   The link goes to a public issue or LEP.
+
+## Evidence gate
+
+Longhorn values for the evidence items of the skill.
+
+| Tier | Label | Longhorn examples |
+| --- | --- | --- |
+| S1 | `severity/1` | Data corruption or data loss of a volume, a backup, or a snapshot; a failed upgrade, or an upgrade that cannot be recovered; a security problem. |
+| S2 | `severity/2` | A volume that stays stuck (for example in attaching or detaching) with no workaround; a controller that sets a wrong state. |
+| S3 | `severity/3` | The S2 problem, with a workaround, for example a documented manual step. |
+| S4 | `severity/4` | Log text, UI text, or document wording. |
+
+- When the description of a severity label in `longhorn/longhorn` and the
+  tier of the skill disagree, use the higher tier.
+
+| Likelihood | Label |
+| --- | --- |
+| always | `reproduce/always` |
+| often | `reproduce/often` |
+| rare | `reproduce/rare` |
+| unknown | `reproduce/none` when an attempt did not reproduce the problem; else no label |
+
+- E3 environment: the local test cluster (`skill://incus-test-cluster`), or
+  a CI e2e job (`skill://jenkins-ops`).
+- Pre-approved evidence actions, in addition to those of the skill: the
+  operations of the local test cluster that `skill://incus-test-cluster`
+  permits with no user consent, and the read-only wrappers of
+  `skill://jenkins-ops`.
+- Not pre-approved. An evidence cost request asks for them:
+  - each operation that `skill://incus-test-cluster` gates on the user
+    consent, for example a teardown, a new cluster, or a change of the
+    cluster configuration file;
+  - each Jenkins or other CI operation that `skill://jenkins-ops` gates on
+    an explicit request of the user. A trigger, the monitoring, and the
+    download of the results are separate requests, as that skill says;
+  - a shared or paid resource, for example a shared cluster, a cloud
+    machine, or a push to a shared registry.
+- Time budget: the default of the skill (60 minutes of agent wall time).
+- Cost numbers: the setup of the local test cluster takes about 7 minutes
+  for a new cluster and about 2 minutes for an existing one
+  (`skill://incus-test-cluster`). Add the time of the experiment to this.
+  For a Jenkins job, give the estimate of the job in the request.
+
+## Verification
+
+- Local test cluster: one experiment child for each cluster uses
+  `skill://incus-test-cluster`. The one-mutator rule of the skill applies.
+- CI e2e job: no experiment child. Do each gated Jenkins operation with
+  `skill://jenkins-ops`, only after the request of the user for that
+  operation. Cite a result with the job alias, the build number, and a
+  short summary of the result. Do not give private paths, addresses, or
+  raw contents in the report.
+- Report gate: the report uses the citation kinds of
+  `skill://research-delegation`: a `code` citation for each fact about
+  code, and an `inference` citation for each conclusion. The report passes
+  the gate of that skill before a fact goes into a packet.
+- The gate of that skill does not check a result of a run. Before you use a
+  result of a run, compare it with the output or the log that the executor
+  kept: the child, you, or, for a CI job, the private result of the
+  wrapper.
