@@ -23,6 +23,11 @@ The engineering skills add these when they need them, as described in
 - `map.md`: the wayfinder map.
 - `research/<name>.md`: research notes.
 - `drafts/<NN>-<slug>.md`: text for the user to post on GitHub.
+- `packets/<packet ID>.md` (`<packet ID>-Q<n>.md` for a question of a
+  grilling round): a background packet or an S1 notice of
+  `skill://decision-packet`. A ticket file with a waiting packet has
+  `Status: needs-decision` and the `Packet:` and `Previous status:` lines
+  of `docs/agents/triage-labels.md`.
 
 A ticket with work in progress keeps `STATUS.md`, the first file a resuming
 agent reads:

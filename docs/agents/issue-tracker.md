@@ -44,7 +44,12 @@ folder layout. The skills use these parts of it:
   numbered from `01`, never a single combined tickets file.
 - **Triage state**: a `Status:` line near the top of `description.md` (for the
   upstream issue itself) and of each `issues/<NN>-*.md` file. Values come from
-  `triage-labels.md`.
+  `triage-labels.md`. A file with `Status: needs-decision` also has a
+  `Packet:` line for each packet that waits and one `Previous status:` line
+  (`triage-labels.md`).
+- **Background packets**: one file per packet, and each S1 notice, in
+  `packets/` in the ticket folder, written by `skill://decision-packet`
+  (`decision-workflow.md`).
 - **Comments**: append to the bottom of the file under a `## Comments` heading.
 - **Text meant for GitHub** (issue comments, review replies, new issue bodies):
   write it to `drafts/<NN>-<slug>.md` in the ticket folder and tell the user.

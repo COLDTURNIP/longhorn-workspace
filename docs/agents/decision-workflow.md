@@ -44,6 +44,22 @@ under `repo/` or `worktree/`.
   `- <title> [<area tag>...] <planned|in-progress> <public link> (updated <YYYY-MM-DD>)`.
   The link goes to a public issue or LEP.
 
+## Background packets and inbox
+
+- Work item: a ticket of `ticket/AGENTS.md`, with its file
+  `ticket/<folder>/issues/<NN>-<slug>.md`, or `ticket/<folder>/description.md`
+  for the ticket folder itself.
+- Status file: that file. Its `Status:`, `Packet:`, and `Previous status:`
+  lines are in `docs/agents/triage-labels.md`.
+- Packet path: `ticket/<folder>/packets/`. An S1 notice of the ticket goes
+  into the same folder.
+- Inbox scan paths, from the workspace root:
+  `'ticket/*/description.md' 'ticket/*/issues/*.md' 'ticket/*/packets/'`.
+- Report: a child that `skill://ticket-handoff` started sends the
+  "needs decision" line with the `hc send` command of its brief.
+- Packet files are workspace local: `.gitignore` keeps `ticket/*` out of
+  the workspace repository.
+
 ## Evidence gate
 
 Longhorn values for the evidence items of the skill.
