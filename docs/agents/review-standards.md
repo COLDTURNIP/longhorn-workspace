@@ -176,9 +176,11 @@ is a finding. Then check:
   inner error is a finding.
 - Return an error or use a fallback. An assert or a panic where one of the
   two is possible is a finding.
-- A value that can be nil, empty, or absent (a pointer, a map entry, a
-  list, an optional field) has a guard before each use that cannot handle
-  that value.
+- A value that can be nil, empty, or absent on this path (a pointer, a map
+  entry, a list, an optional field) has a guard before each use that cannot
+  handle that value. Name the input that brings that value. A guard for a
+  value that a caller or a validator already rejects is a finding: name
+  that check.
 
 ## Runtime cases
 
