@@ -48,3 +48,7 @@ Default five roles, recorded as `Status:` lines in local ticket files. See `docs
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/agents/domain.md`.
+
+### Decision workflow
+
+Adapter of `skill://decision-packet` for this workspace (project tag, Longhorn decision memory, roadmap file): `docs/agents/decision-workflow.md`.
