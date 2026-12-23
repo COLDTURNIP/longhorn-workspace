@@ -54,6 +54,10 @@ report to the ticket `## Comments`.
   checkout can stand on the commit of another ticket.
 - Name the class of a finding as the Human review round does: a section of
   `docs/agents/review-standards.md`, or one new sentence.
+- A finding whose fix adds a mechanism or handles a scenario that the
+  story shape does not list is class C, also when the claim is valid. Its
+  packet follows "Review request beyond the requirement" in
+  `docs/agents/decision-rules.md`.
 
 ## Commits and push
 

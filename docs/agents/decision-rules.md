@@ -6,9 +6,14 @@ The rules file of the Longhorn decision memory. The adapter
 
 ## Review request beyond the requirement
 
-A reviewer request that goes beyond the requirement of the ticket is not done
-in the same pull request. The reply draft cites the requirement and offers a
-follow-up ticket for the request. The user decides with a packet.
+A review request that goes beyond the requirement of the ticket or the
+story shape is not done in the same pull request. This applies to a human
+reviewer, to a bot reviewer such as Copilot, and to our own reviewer agent.
+A request goes beyond the requirement when it adds a mechanism (a function,
+a check, a state, a condition, a setting, or a test seam) or handles a
+scenario that the shape does not list. The reply cites the requirement and
+offers a follow-up ticket for the request. The user decides with a packet,
+and the packet has the option "reply only".
 
 ## Change of default behavior
 
