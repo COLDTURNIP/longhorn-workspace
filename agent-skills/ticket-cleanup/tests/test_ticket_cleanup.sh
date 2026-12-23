@@ -366,4 +366,126 @@ chmod +x "$case_root/bin/stat"
 PATH="$case_root/bin:$PATH" failed_link_check "cannot check precedent links: cannot search $(quoted "$case_root/docs"); retained"
 pass 'a failed check of docs/decisions retains each entry and reports what failed'
 
+# Decision work of the decision workflow: write a file of a ticket entry and
+# make the tree old again.
+ticket_file() {
+    mkdir -p -- "$(dirname -- "$root/$1")"
+    printf '%b' "$2" > "$root/$1"
+    old_tree "$root/${1%%/*}"
+}
+packet_text() { printf '## Decision: Keep the demo? [packet:%s]\\n\\n- Kind: packet\\n- Packet: %s\\n%s' "$1" "$1" "${2:-}"; }
+new_case
+for number in $(seq 1 14); do ticket "lh-$number-packet" "$number"; done
+ticket_file lh-1-packet/issues/01-demo.md '# 01: Demo\n\nStatus: needs-decision\nPacket: lh-20261223-aaaa\nPrevious status: ready-for-agent\n\n## What to build\n'
+ticket_file lh-2-packet/description.md '# Demo\n\n**Status:** needs-decision\n'
+ticket_file lh-3-packet/packets/lh-20261223-bbbb.md "$(packet_text lh-20261223-bbbb)"
+ticket_file lh-4-packet/packets/lh-20261223-cccc.md '# Notice: demo\n\n- Kind: notice\n- Packet: lh-20261223-cccc\n- Severity: S1\n'
+ticket_file lh-5-packet/issues/01-demo.md '# 01: Demo\n\nStatus: done\n'
+ticket_file lh-5-packet/packets/lh-20261223-dddd.md "$(packet_text lh-20261223-dddd '\n## Decision\n\n- Choice: 0\n')"
+ticket_file lh-6-packet/packets/lh-20261223-eeee.md "$(packet_text lh-20261223-eeee '\n```markdown\n## Decision\n```\n')"
+ticket_file lh-7-packet/issues/01-demo.md '# 01: Demo\n\nStatus: done\n\n## Comments\n\nStatus: needs-decision\n'
+ticket_file lh-8-packet/notes.md 'Status: needs-decision\n'
+ticket_file lh-8-packet/packets/draft.txt 'no decision\n'
+mkdir -p "$case_root/outside"
+printf '%b' "$(packet_text lh-20261223-ffff)" > "$case_root/outside/lh-20261223-ffff.md"
+ln -s ../../outside "$root/lh-9-packet/packets"
+old_tree "$root/lh-9-packet"
+ticket_file lh-10-packet/issues/01-demo.md 'Status: needs-decision\nPacket: lh-20261223-gggg\n'
+ticket_file lh-10-packet/packets/lh-20261223-gggg.md "$(packet_text lh-20261223-gggg)"
+ticket_file lh-11-packet/issues/02-demo.md '**Status**: `needs-decision`\n'
+mkdir -p "$root/lh-12-packet/packets"
+ln -s ../../../outside/lh-20261223-ffff.md "$root/lh-12-packet/packets/lh-20261223-kkkk.md"
+old_tree "$root/lh-12-packet"
+ticket_file lh-13-packet/packets/lh-20261223-mmmm.md "$(packet_text lh-20261223-mmmm '\n```text\n- Kind: notice\n```\n')"
+ticket_file lh-14-packet/packets/lh-20261223-nnnn.md '# Notice: demo\n\n- Kind: Notice\n'
+keep() { printf 'KEEP issue=%s path=%s decision work waits (%s); delete by hand' "$1" "$(quoted "$root/lh-$1-packet")" "$2"; }
+check_packet_keeps() {
+    contains "$(keep 1 'Status needs-decision: issues/01-demo.md')"
+    contains "$(keep 2 'Status needs-decision: description.md')"
+    contains "$(keep 3 'no Decision section: packets/lh-20261223-bbbb.md')"
+    contains "$(keep 4 'S1 notice: packets/lh-20261223-cccc.md')"
+    contains "$(keep 6 'no Decision section: packets/lh-20261223-eeee.md')"
+    contains "$(keep 9 'symlink not followed: packets')"
+    contains "$(keep 10 'Status needs-decision: issues/01-demo.md; no Decision section: packets/lh-20261223-gggg.md')"
+    contains "$(keep 11 'Status needs-decision: issues/02-demo.md')"
+    contains "$(keep 12 'symlink not followed: packets/lh-20261223-kkkk.md')"
+    contains "$(keep 13 'no Decision section: packets/lh-20261223-mmmm.md')"
+    contains "$(keep 14 'S1 notice: packets/lh-20261223-nnnn.md')"
+}
+run_cleanup --dry-run
+expect_status 0
+check_packet_keeps
+contains "WOULD_DELETE issue=5 path=$(quoted "$root/lh-5-packet")"
+contains 'eligible=3 deleted=0 retained=11'
+run_cleanup --delete
+expect_status 0
+check_packet_keeps
+contains 'eligible=3 deleted=3 retained=11'
+for number in 1 2 3 4 6 9 10 11 12 13 14; do
+    exists "$root/lh-$number-packet"
+    [[ ! -f $TEST_CONTROL/calls-$number ]] || fail "Looked up waiting entry $number"
+done
+for number in 5 7 8; do absent "$root/lh-$number-packet"; done
+exists "$case_root/outside/lh-20261223-ffff.md"
+pass 'entries with decision work that waits are kept in dry-run and delete; answered entries are deleted'
+
+new_case
+mkdir -p "$case_root/bin"
+ticket lh-1-packet-during-run 1
+ticket lh-2-no-packet 2
+# Write a packet after discovery: the fresh GitHub lookup before deletion writes
+# it and makes the tree old again, so that only the packet check can keep it.
+cat > "$case_root/bin/gh" <<'FAKE_GH_PACKET'
+#!/usr/bin/env bash
+set -euo pipefail
+"$SHARED_FAKE_GH" "$@"
+if [[ $(< "$TEST_CONTROL/calls-1") == 2 ]]; then
+    mkdir -p "$PACKET_DIR"
+    printf '## Decision: Demo [packet:lh-20261223-hhhh]\n' > "$PACKET_DIR/lh-20261223-hhhh.md"
+    find "${PACKET_DIR%/*}" -exec touch -h --date='2000-01-01 UTC' -- {} +
+fi
+FAKE_GH_PACKET
+chmod +x "$case_root/bin/gh"
+SHARED_FAKE_GH=$TEMP/bin/gh PACKET_DIR=$root/lh-1-packet-during-run/packets \
+    PATH="$case_root/bin:$PATH" run_cleanup --delete
+expect_status 0
+contains "KEEP issue=1 path=$(quoted "$root/lh-1-packet-during-run") decision work waits (no Decision section: packets/lh-20261223-hhhh.md)"
+contains 'deleted=1'
+exists "$root/lh-1-packet-during-run"; absent "$root/lh-2-no-packet"
+pass 'decision work is checked again immediately before each deletion'
+
+failed_packet_check() {
+    run_cleanup --delete
+    expect_status 1
+    contains "ERROR issue=1 path=$(quoted "$root/lh-1-packet-check") cannot check the decision state: $1; retained"
+    contains 'deleted=1 retained=1 errors=1'
+    exists "$root/lh-1-packet-check"; absent "$root/lh-2-no-packet"
+}
+new_case
+mkdir -p "$case_root/bin"
+ticket lh-1-packet-check 1; ticket lh-2-no-packet 2
+ticket_file lh-1-packet-check/packets/lh-20261223-iiii.md "$(packet_text lh-20261223-iiii '\n## Decision\n')"
+REAL_AWK=$(command -v awk)
+printf '#!/usr/bin/env bash\n[[ $1 != *Decision* ]] || exit 2\nexec %q "$@"\n' "$REAL_AWK" > "$case_root/bin/awk"
+chmod +x "$case_root/bin/awk"
+PATH="$case_root/bin:$PATH" failed_packet_check "cannot read $(quoted "$root/lh-1-packet-check/packets/lh-20261223-iiii.md")"
+if ((EUID != 0)); then
+    new_case
+    ticket lh-1-packet-check 1; ticket lh-2-no-packet 2
+    ticket_file lh-1-packet-check/packets/lh-20261223-jjjj.md "$(packet_text lh-20261223-jjjj)"
+    locked=$root/lh-1-packet-check/packets
+    # Restore the mode also when a check fails, so that the EXIT trap can remove it.
+    trap 'chmod 755 -- "$locked"; rm -rf -- "$TEMP"' EXIT
+    chmod 000 "$locked"
+    failed_packet_check "cannot read $(quoted "$locked")"
+    chmod 755 "$locked"
+    trap 'rm -rf -- "$TEMP"' EXIT
+fi
+new_case
+ticket lh-1-packet-check 1; ticket lh-2-no-packet 2
+mkdir -p "$root/lh-1-packet-check/packets"
+mkfifo "$root/lh-1-packet-check/packets/lh-20261223-pppp.md"
+old_tree "$root/lh-1-packet-check"
+failed_packet_check "not a regular file: $(quoted "$root/lh-1-packet-check/packets/lh-20261223-pppp.md")"
+pass 'a failed check of the decision state retains the entry and reports what failed'
 printf 'All %d test groups passed (offline; temporary fixtures only).\n' "$checks"

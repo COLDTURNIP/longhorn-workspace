@@ -48,7 +48,8 @@ is not authorization to remove existing tickets.
    path list rather than the root/age policy, stop and reconcile any new
    candidates before deleting. Do not run concurrently with ticket updates.
 4. Report the cutoff, deleted or would-delete paths, summary, and exit status.
-   Also report each entry that a precedent link keeps, with the linking files.
+   Also report each entry that a precedent link keeps, with the linking files,
+   and each entry with decision work that waits, with its files.
    Exit 1 means some checks or removals failed; valid candidates may already
    have been removed. Inspect partial failures rather than broadening deletion.
 
@@ -75,6 +76,28 @@ is not authorization to remove existing tickets.
   `docs/decisions/` is absent, the behavior does not change. When the script
   cannot read `docs/decisions/` or a file in it, it keeps the entry and
   writes an `ERROR` line that names the failed check.
+- An entry with decision work that waits is kept: a background packet or an
+  S1 notice of the decision workflow (`docs/agents/triage-labels.md`,
+  `needs-decision`). The script reads only these files of a directory entry:
+  `description.md`, `issues/*.md`, and `packets/*.md`. The entry waits when:
+  - a ticket file has `Status: needs-decision` above its first `## ` heading
+    (`**Status:**` and `**Status**:` are permitted);
+  - a packet file has no `## Decision` heading outside a fenced code block.
+    An S1 notice (`- Kind: notice`) also has no such heading. Its writer
+    removes it when the evidence work ends. Thus a notice file also keeps the
+    entry;
+  - one of these paths, or the `issues/` or `packets/` folder, is a symlink.
+    The script does not follow it, but the inbox scan does.
+- The `KEEP` line names the files with their reason, for example
+  `Status needs-decision: issues/01-demo.md; no Decision section:
+  packets/lh-20261223-a3f9.md`. Other reasons are `S1 notice` and
+  `symlink not followed`.
+- The script asks no question about a waiting entry and does not query GitHub
+  for it. The user answers the packet (`skill://decision-packet`, "Inbox"),
+  or deletes the entry by hand. The script checks the entry again immediately
+  before each deletion. When the script cannot read one of the files or
+  folders, or one of the files is not a regular file, it keeps the entry. It
+  then writes an `ERROR` line that names the path.
 - Inactivity is based on the newest **mtime** in the entire local tree,
   including the top-level entry, hidden descendants, directories, and symlinks
   themselves. This captures ordinary additions and removals as well as file

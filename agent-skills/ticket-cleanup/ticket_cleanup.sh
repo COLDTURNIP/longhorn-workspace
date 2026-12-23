@@ -33,6 +33,11 @@ trees are followed. Entries that a file in the workspace's docs/decisions/
 names as ticket/<entry> are retained, and the output names the linking files.
 Symlinks on the path to docs/decisions/ are followed, not inside it. A failed
 check of docs/decisions/ retains the entry.
+Directory entries with decision work that waits are retained: description.md
+or issues/*.md has Status: needs-decision above its first "## " heading, or
+packets/*.md has no "## Decision" heading outside a fenced code block (an S1
+notice included). A symlink at these paths is not followed and retains the
+entry. The output names those files.
 Run while ticket writers, precedent writers, and mounts are inactive; checks
 are not atomic with rm.
 Exit: 0 completed; 1 lookup/scan/deletion errors (possibly partial cleanup);
@@ -221,6 +226,107 @@ retained_by_link() {
     # Keep the entry also when the report cannot be written.
     return 0
 }
+
+# The decision workflow of the workspace stops work on a ticket until the user
+# answers a background packet. The ticket file then has "Status: needs-decision"
+# above its first "## " heading, and the packet file in packets/ has no
+# "## Decision" heading yet. The writer of an S1 notice in packets/ removes it
+# when the evidence work ends, so a notice file that is still there also waits.
+# Print "status" when the header of a ticket file has Status: needs-decision,
+# else "none". "**Status:**" and "**Status**:" are permitted, as in the inbox
+# scan of the decision-packet skill.
+status_program='
+/^## / { exit }
+match($0, /^[*]*Status[*]*:[*]*[ \t]*`?/) {
+    value = substr($0, RLENGTH + 1)
+    sub(/[ \t\r`*].*$/, "", value)
+    if (value == "needs-decision") found = 1
+}
+END { print found ? "status" : "none" }'
+
+# Print "none" when a packet file has a "## Decision" heading outside a fenced
+# code block, else "notice" for an S1 notice ("- Kind: notice"), else "packet".
+packet_program='
+/^[ \t]*(```|~~~)/ { fenced = !fenced; next }
+fenced { next }
+/^##[ \t]+Decision[ \t\r]*$/ { answered = 1 }
+tolower($0) ~ /^[ \t]*-[ \t]*kind[ \t]*:[ \t]*`?notice`?[ \t\r]*$/ { notice = 1 }
+END { print answered ? "none" : notice ? "notice" : "packet" }'
+
+# Set waiting_reasons to the files of a directory entry that wait for the
+# decision workflow, relative to the entry and quoted. The files are
+# description.md, issues/*.md, and packets/*.md. A symlink at one of these paths
+# is not followed and keeps the entry, because the inbox scan follows it. When
+# the check is incomplete, set waiting_error and return 1, so that the caller
+# retains the entry.
+find_waiting_decisions() {
+    local dir=$1 sub file kind program
+    local -a files=()
+    local -A found=()
+    waiting_reasons='' waiting_error=''
+    [[ -d $dir && ! -L $dir ]] || return 0
+    if [[ ! -r $dir || ! -x $dir ]]; then
+        waiting_error="cannot read $(printf '%q' "$dir")"
+        return 1
+    fi
+    files=("$dir/description.md")
+    for sub in issues packets; do
+        if [[ -L $dir/$sub ]]; then
+            found[link]+="${found[link]:+ }$sub"
+            continue
+        fi
+        [[ -d $dir/$sub ]] || continue
+        if [[ ! -r $dir/$sub || ! -x $dir/$sub ]]; then
+            waiting_error="cannot read $(printf '%q' "$dir/$sub")"
+            return 1
+        fi
+        files+=("$dir/$sub"/*.md)
+    done
+    for file in "${files[@]}"; do
+        if [[ -L $file ]]; then
+            found[link]+="${found[link]:+ }$(printf '%q' "${file#"$dir"/}")"
+            continue
+        fi
+        if [[ ! -f $file ]]; then
+            confirmed_absent "$file" && continue
+            waiting_error="not a regular file: $(printf '%q' "$file")"
+            return 1
+        fi
+        program=$status_program
+        [[ $file != "$dir"/packets/* ]] || program=$packet_program
+        if ! kind=$(awk "$program" 2>/dev/null < "$file") ||
+            [[ ! $kind =~ ^(none|status|packet|notice)$ ]]; then
+            waiting_error="cannot read $(printf '%q' "$file")"
+            return 1
+        fi
+        [[ $kind != none ]] || continue
+        found[$kind]+="${found[$kind]:+ }$(printf '%q' "${file#"$dir"/}")"
+    done
+    for kind in status packet notice link; do
+        [[ -n ${found[$kind]:-} ]] || continue
+        case $kind in
+            status) waiting_reasons+="${waiting_reasons:+; }Status needs-decision" ;;
+            packet) waiting_reasons+="${waiting_reasons:+; }no Decision section" ;;
+            notice) waiting_reasons+="${waiting_reasons:+; }S1 notice" ;;
+            link) waiting_reasons+="${waiting_reasons:+; }symlink not followed" ;;
+        esac
+        waiting_reasons+=": ${found[$kind]}"
+    done
+}
+
+# Report and return 0 when the entry waits for the decision workflow or the
+# check fails.
+retained_by_decision() {
+    if ! find_waiting_decisions "$entry"; then
+        report ERROR "cannot check the decision state: $waiting_error; retained"
+        errors=$((errors + 1))
+        return 0
+    fi
+    [[ -n $waiting_reasons ]] || return 1
+    report KEEP "decision work waits ($waiting_reasons); delete by hand if needed"
+    # Keep the entry also when the report cannot be written.
+    return 0
+}
 is_old() {
     awk -v latest="$1" -v cutoff="$cutoff" 'BEGIN { exit !(latest < cutoff) }'
 }
@@ -251,6 +357,7 @@ for entry in "$ticket_root"/*; do
         continue
     fi
     retained_by_link && continue
+    retained_by_decision && continue
     if [[ -z ${states[$issue]+present} ]]; then
         if ! state=$(query_issue "$issue"); then state=ERROR; fi
         states[$issue]=$state
@@ -309,6 +416,7 @@ for entry in "$ticket_root"/*; do
         continue
     fi
     retained_by_link && continue
+    retained_by_decision && continue
     eligible=$((eligible + 1))
     if rm -rf --one-file-system --preserve-root=all -- "$entry"; then
         report DELETED 'closed and inactive'

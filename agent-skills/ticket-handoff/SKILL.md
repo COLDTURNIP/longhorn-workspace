@@ -120,6 +120,20 @@ A blocked agent waits for a decision. Ask the user, write the decision into
 the ticket Comments, then tell the agent: `hc send <agent> "<decision; see
 the ticket Comments>"`.
 
+An agent that reports `needs decision [packet:<ID>]: <packet file>` wrote a
+background packet of `skill://decision-packet` and stopped work on the item.
+Do not ask the user in your own words. Use the "Answer to a background
+packet" procedure of that skill: show the packet again with its original
+marker, then ask. Record the decision as that procedure says: the
+`## Decision` section of the packet file, the memory, and the restored status
+lines of the ticket file. These writes are part of the answer. The rule of
+section 2 (this session writes only to the ticket Comments) does not stop
+them. The agent does not write for the item until it gets the decision.
+Then add a dated line to the ticket Comments that names the
+packet file and the choice. When the agent still runs, tell it:
+`hc send <agent> "<decision>; see <packet file>"`. When it ended, hand off the
+ticket again (section 2).
+
 When an accepted ticket pushed to a pull request, run `skill://copilot-pr-review`
 for that pull request.
 
