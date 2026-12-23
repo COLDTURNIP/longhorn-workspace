@@ -41,7 +41,13 @@ folder layout. The skills use these parts of it:
   and holds only what the LEP lacks (testing decisions, the delta from the
   existing code, sequencing).
 - **Implementation issues**: one file per ticket at `issues/<NN>-<slug>.md`,
-  numbered from `01`, never a single combined tickets file.
+  numbered from `01`, never a single combined tickets file. A ticket that
+  changes code has a `Shape:` line under `What to build`: the repositories
+  and files that it changes, the number of new files (usually 0) and of new
+  exported names (usually 0), and about how many lines of code and of tests
+  change. The writer of the ticket sets it from the simplest change that
+  gives the behavior; "Change shape" in `repo/AGENTS.md` gives how the
+  implementation uses it.
 - **Triage state**: a `Status:` line near the top of `description.md` (for the
   upstream issue itself) and of each `issues/<NN>-*.md` file. Values come from
   `triage-labels.md`. A file with `Status: needs-decision` also has a

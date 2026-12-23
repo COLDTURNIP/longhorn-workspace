@@ -9,6 +9,16 @@ This file applies to all work under `repo/` and to every worktree set member und
 - Before changing shared libraries, API types, dependency versions, or lower-layer components, analyze affected downstream repositories and required module/version updates.
 - Before the first change in a repository, read its conventions at the upstream default branch, when it has that file: `git -C repo/<name> show upstream/<default branch>:AGENTS.md`. A bookmark can stand on a base that is older than that file. Without it, follow the files beside the change.
 
+## Change shape
+
+Human reviewers of our pull requests remove most of what an agent adds beyond the ticket: helpers and wrappers with one caller, parameters that nothing reads, checks for a state that a caller already prevents, and tests that another test or package already proves. Write the simplest change that gives the behavior of the ticket, inside the `Shape:` line of the ticket (`docs/agents/issue-tracker.md`).
+
+- A ticket without a `Shape:` line gets one, from the simplest change, before the first edit.
+- Before writing a new helper, search the Longhorn libraries for existing logic, as "Reuse before writing" in `docs/agents/review-standards.md` describes.
+- Before you add a file, an exported name, a function, a parameter, a struct field, an option, a check, or a test row, name its user: the existing caller that needs it, or the input that reaches the check. Each new test row names the branch of the change that it covers. Add only what has a user; a shared abstraction needs two callers that exist today. "Earned surface" and "Tests" in `docs/agents/review-standards.md` list the cases.
+- When the change does not fit the `Shape:` line, stop before you write the larger part and ask the user: say which part does not fit and why.
+- Before `skill://code-review`, trim the feature commits: remove each line that the behavior of the ticket does not need, also when it only keeps room for a later extension, and run the tests again. Write the result into the ticket `## Comments`: `Trim <repository>: <before> -> <after> changed lines`, the insertions plus the deletions of `git diff --shortstat <base> HEAD -- . ':!vendor'`.
+
 ## Repository workflow
 
 - For every `repo/*` or `worktree/*` commit message or commit operation, verify the required DCO signoff; never infer or fabricate signer identity.
@@ -24,12 +34,11 @@ This file applies to all work under `repo/` and to every worktree set member und
 - Verify local state by read-only inspection, never with a temporary commit, a history reset, or a dry-run push.
 - Build an image of a revision without touching the checkout: `bash scripts/build-image-from-rev.sh <checkout> <rev> <repo>/<name>:<tag>`.
 - Read code at a revision without touching the checkout: `git -C repo/<name> show <rev>:<path>` and `git -C repo/<name> grep -n <pattern> <rev> -- <dir>`. A `repo/<name>` checkout can be parked on another ticket's commit, and a bookmark belongs to its repository, not to the workspace root. State the repository, the revision, and these two commands in every delegation brief that reads code. For a diagnostic host run on a revision, extract its tree into a new empty directory, not a worktree: `git -C repo/<name> archive <rev> | tar -x -C <dir>`.
-- Before writing a new helper, search the Longhorn libraries for existing logic, as "Reuse before writing" in `docs/agents/review-standards.md` describes.
 - Implement one ticket at a time with `implement`. `implement-spec` is unsupported until every repository builds from a worktree (longhorn/longhorn#14427).
 
 ## Review and pull request text
 
-- Before `skill://code-review`, commit the work so the jj working copy `@` is empty: the skill diffs against `HEAD`, which is `@-` under jj. Its fixed point defaults to the recorded base, and the repository's own `AGENTS.md`, read at the upstream default branch, is a standards source.
+- Before `skill://code-review`, do the trim of "Change shape" and commit the work so the jj working copy `@` is empty: the skill diffs against `HEAD`, which is `@-` under jj. Its fixed point defaults to the recorded base, and the repository's own `AGENTS.md`, read at the upstream default branch, is a standards source.
 - `skill://code-review` on our changes: review all feature commits of the bookmark (`<base>..<head>`, without the `DO NOT MERGE` commits), not only the last change, before each push that changes the tree. Run the Standards axis as the `reviewer` agent: it applies `docs/agents/review-standards.md` and reports one finding per line, with no word limit. The Spec axis also applies the `Design scope` section of that file. Fix the findings in scope, list the others with a reason, and write the record into the ticket `## Comments`: `Review <repository> tree <first 8 digits of git rev-parse HEAD^{tree}>: <result>`.
 - A pull request is ready for a human review when the `Review` line names the tree of its head, Copilot has no open issue on that head (only for a pull request in the `Scope` of `docs/agents/copilot-pr-review.md`), and its body says which issue it fixes, what it does, the tests that were run with their results, and the `AI assistance:` line: `bash agent-skills/copilot-pr-review/scripts/pr-review-status.sh longhorn/<repository>#<number>` lists the empty sections of the body. Until then, tell the user which of the three is missing.
 - A `reviewer` brief that concerns review threads of a pull request names `bash agent-skills/copilot-pr-review/scripts/pr-threads.sh longhorn/<repository>#<number> --out /tmp/<file>`: it writes every inline thread with the full text of each comment, which `gh pr view` does not show.
