@@ -8,7 +8,8 @@
 # Checks HEAD of <checkout> (under jj, HEAD is @-) against the merge base of
 # HEAD and the upstream default branch, or against <git-rev>:
 #   working copy  no tracked change outside HEAD (it would not be pushed)
-#   commits       no merge commit, a Signed-off-by trailer, an ASCII message,
+#   commits       no merge commit, a Signed-off-by trailer directly after
+#                 the AI trailer, an ASCII message,
 #                 no GitHub issue or pull request cross-reference in the message,
 #                 no skill:// and no workspace path (repo/, worktree/,
 #                 ticket/) in the message
@@ -112,11 +113,12 @@ fi
 untracked=$(g ls-files --others --exclude-standard | wc -l)
 [ "$untracked" -eq 0 ] || printf 'note: %s untracked file(s); the other gates read them too\n' "$untracked"
 
-# Commits: linear history, DCO signoff, ASCII-only message, no reference that
-# only the workspace can resolve. A path counts only at the start of a word or
-# after ./, so spdk_repo/ or owner/repo/ do not match. Keep the expression
-# equal to the one in scripts/pr-sync.sh.
+# Commits: linear history, DCO signoff after the AI trailer, ASCII-only
+# message, no reference that only the workspace can resolve. A path counts
+# only at the start of a word or after ./, so spdk_repo/ or owner/repo/ do
+# not match. Keep the expression equal to the one in scripts/pr-sync.sh.
 workspace_ref_re='skill://|(^|[^[:alnum:]_./-])(\./)?(repo|worktree|ticket)/'
+ai_trailer_re='^(Co-authored-by: AI Collective <coldturnip@gmail[.]com>|Assisted-by: AI Collective)$'
 section "commits"
 if [ "$count" -eq 0 ]; then
   record commits FAIL "no commit between the base and HEAD"
@@ -131,6 +133,21 @@ else
     msg=$(g log -1 --format=%B "$c")
     if ! printf '%s\n' "$msg" | grep -Eq '^Signed-off-by: .+ <[^<>@ ]+@[^<>@ ]+>$'; then
       printf '%s: no Signed-off-by trailer\n' "${c:0:12}"
+      commit_fail=1
+    fi
+    # AI attribution (longhorn/longhorn CONTRIBUTING.md, "AI-Assisted
+    # Contributions"): the workspace trailer, on the line directly before
+    # the first Signed-off-by line.
+    ai_ok=$(printf '%s\n' "$msg" | awk -v re="$ai_trailer_re" '
+      /^Signed-off-by: / { if (!seen) { ok = (prev ~ re) }; seen = 1 }
+      { prev = $0 }
+      END { print (ok ? 1 : 0) }')
+    if [ "$ai_ok" != 1 ]; then
+      printf '%s: no AI trailer directly before Signed-off-by; want "Co-authored-by: AI Collective <coldturnip@gmail.com>" (or "Assisted-by: AI Collective")\n' "${c:0:12}"
+      commit_fail=1
+    fi
+    if printf '%s\n' "$msg" | grep -Eq '^Signed-off-by: AI Collective'; then
+      printf '%s: an AI name in a Signed-off-by line\n' "${c:0:12}"
       commit_fail=1
     fi
     if ! out=$(printf '%s\n' "$msg" | bash "$ws/agent-skills/commit-message/issue-ref-check.sh" - 2>&1); then
@@ -155,7 +172,7 @@ else
     fi
   done
   if [ "$commit_fail" -eq 0 ]; then
-    record commits ok "$count commit(s): linear, signed off, ASCII messages, no issue cross-reference, no workspace path"
+    record commits ok "$count commit(s): linear, signed off, AI trailer, ASCII messages, no issue cross-reference, no workspace path"
   else
     record commits FAIL "see the commits section"
   fi

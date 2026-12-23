@@ -134,6 +134,22 @@ bash "$SCRIPT" "$T/pr.md" --apply >/dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(edits)" = 1 ] && [ "$(jq -r .title "$STATE")" = new ]
 check "path-like text in the body passes" $?
 
+# For a longhorn/* repository, the body needs the AI disclosure line.
+rm -f "$EDITS"; body="#### Body
+new"
+remote "old" "$body"; draft 7 "new" "$body"; sed -i 's|^repo: o/r$|repo: longhorn/r|' "$T/pr.md"
+out=$(bash "$SCRIPT" "$T/pr.md" --apply 2>&1); rc=$?
+[ $rc -eq 1 ] && [ "$(edits)" = 0 ] && [ "$(jq -r .title "$STATE")" = old ] && grep -q 'no AI disclosure line' <<<"$out"
+check "a longhorn body without the AI disclosure line is refused" $?
+rm -f "$EDITS"; body="#### Body
+new
+
+AI assistance: AI Collective was used to write the change. I have reviewed, understood, and tested all of the changes."
+remote "old" "$body"; draft 7 "new" "$body"; sed -i 's|^repo: o/r$|repo: longhorn/r|' "$T/pr.md"
+bash "$SCRIPT" "$T/pr.md" --apply >/dev/null 2>&1; rc=$?
+[ $rc -eq 0 ] && [ "$(edits)" = 1 ] && [ "$(jq -r .title "$STATE")" = new ]
+check "a longhorn body with the AI disclosure line passes" $?
+
 # Without a number: dry run shows the plan; apply creates and records the number.
 rm -f "$EDITS" "$STATE"; draft "" "feat: x" "#### Body
 new pr"

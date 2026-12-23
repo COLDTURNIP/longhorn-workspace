@@ -250,7 +250,7 @@ LINE_SEPARATORS = {0x2028, 0x2029}
 # Identity trailers whose values may hold contributor names.
 IDENTITY_TRAILER = re.compile(
     rb"(?i)(?:Signed-off-by|Co-authored-by|Acked-by|Reviewed-by|Tested-by"
-    rb"|Reported-by|Suggested-by|Helped-by):[ \t]"
+    rb"|Reported-by|Suggested-by|Helped-by|Assisted-by):[ \t]"
 )
 # Any git trailer line ("Token: value") or a folded continuation line.
 TRAILER_LINE = re.compile(rb"[A-Za-z0-9][A-Za-z0-9-]*:[ \t]|[ \t]+\S")

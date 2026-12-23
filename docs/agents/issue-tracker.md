@@ -49,6 +49,15 @@ folder layout. The skills use these parts of it:
 - **Text meant for GitHub** (issue comments, review replies, new issue bodies):
   write it to `drafts/<NN>-<slug>.md` in the ticket folder and tell the user.
   The user posts it.
+- **AI disclosure** (`longhorn/longhorn` CONTRIBUTING.md, "AI-Assisted
+  Contributions"): a new issue body and a pull request body end with one
+  line `AI assistance: AI Collective was used to <what it did>. I have
+  reviewed, understood, and tested all of the changes.` For an issue, write
+  `... I have reviewed and understood all of the content.` Name the tools
+  only as `AI Collective`: the sessions and models that share the work
+  change, and no single session knows all of them. A comment or review
+  reply draft needs no disclosure line, but the user must be able to
+  explain it, so keep it short and give the evidence for each claim.
 
 Work with no upstream issue (POC, internal effort): still use a
 `ticket/<org>-<id>-<description>/` folder; ask the user for the org and id when

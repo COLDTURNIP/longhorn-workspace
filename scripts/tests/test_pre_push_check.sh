@@ -31,7 +31,11 @@ expect() { # <name> <expected status> <expected text or ""> <args...>
   fi
 }
 
-SOB='Signed-off-by: Test User <test@example.com>'
+AI='Co-authored-by: AI Collective <coldturnip@gmail.com>'
+SIGN='Signed-off-by: Test User <test@example.com>'
+# The trailers of a commit that passes: the AI trailer, then the signoff.
+SOB="$AI
+$SIGN"
 
 new_repo() { # <dir>: a repository whose upstream/master has one test file
   local repo=$1
@@ -69,6 +73,32 @@ r=$TMP/nosob; new_repo "$r"
 printf 'hello\n' > "$r/new.txt"
 commit "$r" "feat: add new" "longhorn/longhorn-1"
 expect "missing signoff fails" 1 "no Signed-off-by trailer" --repo "$r"
+
+# AI attribution trailer: missing, after the signoff, with another name, or
+# as the signoff; Assisted-by passes.
+ai_case() { # <name> <want> <text> <trailers>
+  local r=$TMP/ai-$RANDOM
+  new_repo "$r"
+  printf 'hello\n' > "$r/new.txt"
+  commit "$r" "feat: add new" "longhorn/longhorn-1
+
+Add a file.
+
+$4"
+  expect "$1" "$2" "$3" --repo "$r"
+}
+ai_case "missing AI trailer fails" 1 "no AI trailer directly before Signed-off-by" "$SIGN"
+ai_case "AI trailer after signoff fails" 1 "no AI trailer directly before Signed-off-by" "$SIGN
+$AI"
+ai_case "AI trailer with a model name fails" 1 "no AI trailer directly before Signed-off-by" "Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+$SIGN"
+ai_case "AI name as signoff fails" 1 "an AI name in a Signed-off-by line" "$AI
+Signed-off-by: AI Collective <coldturnip@gmail.com>"
+ai_case "Assisted-by trailer passes" 0 "commits       ok" "Assisted-by: AI Collective
+$SIGN"
+ai_case "human co-author before AI trailer passes" 0 "commits       ok" "Co-authored-by: Other Person <other@example.com>
+$AI
+$SIGN"
 
 # GitHub cross-references in the message.
 for ref in "longhorn/longhorn#1" "Fix #12." "https://github.com/longhorn/longhorn/issues/1"; do

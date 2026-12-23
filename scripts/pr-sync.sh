@@ -45,11 +45,15 @@
 # The body must not hold skill:// or a workspace path (repo/, worktree/,
 # ticket/): a reader on GitHub cannot resolve them.
 #
+# For a longhorn/* repository, the body must hold a line that starts with
+# "AI assistance: AI Collective" (longhorn/longhorn CONTRIBUTING.md,
+# "AI-Assisted Contributions").
+#
 # Exit codes: 0 done (or no change), 1 refused (remote change, bad file,
 # check failed), 2 usage or gh error.
 set -euo pipefail
 
-usage() { sed -n '2,47p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '2,51p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 file="" apply=0 force_body=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -122,6 +126,10 @@ if [ "$rc" -eq 0 ]; then
   sed 's/^/  /' <<<"$workspace_refs" >&2; exit 1
 elif [ "$rc" -ne 1 ]; then
   echo "pr-sync: grep exit $rc in the workspace path check" >&2; exit 1
+fi
+if [[ $repo == longhorn/* ]] && ! grep -q '^AI assistance: AI Collective\b' "$tmp/body"; then
+  echo "pr-sync: the body has no AI disclosure line; end it with \"AI assistance: AI Collective was used to <what it did>. ...\"" >&2
+  exit 1
 fi
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 

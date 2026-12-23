@@ -154,6 +154,12 @@ is a finding. Then check:
 - Posted text (a commit message, a pull request title or body, a reply
   draft) has no tool references (`skill://`), no workspace paths (`repo/`,
   `worktree/`, `ticket/`), and no draft headers.
+- Each commit carries the AI attribution trailer directly before
+  `Signed-off-by`, and the pull request body ends with the
+  `AI assistance: AI Collective was used to ...` line (`longhorn/longhorn`
+  CONTRIBUTING.md, "AI-Assisted Contributions"). A test result in the
+  body comes from a run that was recorded; the claim of an agent that the
+  change works is not a test result.
 
 ## Error paths
 
