@@ -39,7 +39,9 @@ folder layout. The skills use these parts of it:
 - **Spec**: `spec.md` in the ticket folder. When the design of the story
   lives in a LEP, the LEP is its single source: `spec.md` points to the LEP
   and holds only what the LEP lacks (testing decisions, the delta from the
-  existing code, sequencing).
+  existing code, sequencing). `spec.md` starts with `## Shape`, which
+  `skill://story-shape` writes before the design starts; the LEP and the
+  tickets stay inside it.
 - **Implementation issues**: one file per ticket at `issues/<NN>-<slug>.md`,
   numbered from `01`, never a single combined tickets file. A ticket that
   changes code has a `Shape:` line under `What to build`: the repositories
