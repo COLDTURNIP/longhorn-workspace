@@ -19,3 +19,23 @@ and the packet has the option "reply only".
 
 When an option changes existing default behavior, the packet also has the
 option "keep a compatible default or an opt-out switch".
+
+## Scenario in the story
+
+A scenario is in the story, its shape, and its pull requests when one of
+these is true:
+
+- Its severity tier is S1 or S2, and the evidence that it occurs meets the
+  evidence minimum of the tier in `skill://decision-packet` (S1: E3, S2:
+  E2). This applies also when only a bot or an agent names the scenario.
+- It occurs in the default configuration or in a documented configuration,
+  with normal operations, and the upstream issue, a user report, or a
+  human reviewer names it.
+
+Else, the scenario gets a reply, a known limit in the LEP, or a follow-up
+ticket. An S3 or S4 scenario that only a bot or an agent names needs no
+evidence work. When the nearest existing Longhorn behavior of the same kind
+does not handle the scenario, follow that behavior and write a known limit.
+Exception: a fix that only changes the order of existing statements, adds
+no function and no check, and changes about 10 lines or less can go into
+the pull request.

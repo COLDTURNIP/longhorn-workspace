@@ -18,7 +18,7 @@ design (LEP, spec) and the tickets stay inside the shape.
 | Outcome | One sentence: what a user can do after the change that the user cannot do now. |
 | Smallest version | The least change that gives the outcome, and what it leaves out. |
 | Non-goals | The behaviors that the story does not add or change. |
-| Scenarios | Each case that the story handles, with its source (the issue, a user report, a human reviewer, a bot, or the agent), its severity tier, and its likelihood (`skill://decision-packet` terms). Each case that the story does not handle, and what the user sees then. |
+| Scenarios | Each case that the story handles, with its source (the issue, a user report, a human reviewer, a bot, or the agent), its severity tier, and its likelihood (`skill://decision-packet` terms). Each case that the story does not handle, and what the user sees then. "Scenario in the story" in `docs/agents/decision-rules.md` decides which cases the story handles. |
 | Existing behavior | The nearest Longhorn behavior of the same kind (for example another setting of the same category), and whether the story follows it. |
 | Surface | Each new setting, flag, field, state, condition, and compatibility path, and their total. |
 | Upgrade | What an existing installation sees: the default, old values, and running pods. |
