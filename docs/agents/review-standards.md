@@ -74,6 +74,12 @@ behavior, not related`. A P0 is only for the first two labels.
 
 ## Earned surface
 
+For each added hunk, answer: what fails when it is deleted? Name one of: a
+caller (`git grep`), a test that goes red, a reachable state of "Runtime
+cases", or the sentence of the ticket, the spec, or the LEP that asks for
+it. A hunk with no answer is a finding, and the fix deletes it. Upstream
+lines follow "Smallest diff". The cases below are the usual ones.
+
 Each new exported function, constructor variant, parameter, struct field,
 option type, check, and test hook has a user. Find the user with `git grep`
 in the repository and in the sibling repositories that vendor it.
