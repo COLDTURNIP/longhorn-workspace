@@ -31,7 +31,7 @@ expect() { # <name> <expected status> <expected text or ""> <args...>
   fi
 }
 
-AI='Co-authored-by: AI Collective <coldturnip@gmail.com>'
+AI='Co-authored-by: AI Collective <user@mail.address>'
 SIGN='Signed-off-by: Test User <test@example.com>'
 # The trailers of a commit that passes: the AI trailer, then the signoff.
 SOB="$AI
@@ -93,7 +93,9 @@ $AI"
 ai_case "AI trailer with a model name fails" 1 "no AI trailer directly before Signed-off-by" "Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
 $SIGN"
 ai_case "AI name as signoff fails" 1 "an AI name in a Signed-off-by line" "$AI
-Signed-off-by: AI Collective <coldturnip@gmail.com>"
+Signed-off-by: AI Collective <user@mail.address>"
+ai_case "AI trailer with any address passes" 0 "commits       ok" "Co-authored-by: AI Collective <someone@example.org>
+$SIGN"
 ai_case "Assisted-by trailer passes" 0 "commits       ok" "Assisted-by: AI Collective
 $SIGN"
 ai_case "human co-author before AI trailer passes" 0 "commits       ok" "Co-authored-by: Other Person <other@example.com>

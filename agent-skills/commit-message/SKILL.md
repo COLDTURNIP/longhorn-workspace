@@ -18,7 +18,7 @@ Use this exact layout:
 
 <what changed and why>
 
-Co-authored-by: AI Collective <coldturnip@gmail.com>
+Co-authored-by: AI Collective <user@mail.address>
 Signed-off-by: <verified name> <verified email>
 ```
 
@@ -32,7 +32,7 @@ Rules:
 - Keep the complete message ASCII-only; verify it with `skill://ascii-scanner` (`ascii-checker.sh --commit-message`).
 - Write the explanatory body in STE as `docs/agents/writing-style.md` describes; the header follows Conventional Commits.
 - For changes committed in `repo/*`, include the DCO `Signed-off-by` trailer required by `repo/AGENTS.md`.
-- AI attribution in `repo/*` and `worktree/*`: `longhorn/longhorn` CONTRIBUTING.md ("AI-Assisted Contributions") requires a trailer in each commit that holds AI-generated or AI-assisted content, so add it to every such commit. The trailer is always `Co-authored-by: AI Collective <coldturnip@gmail.com>`, written once, on the line directly before the `Signed-off-by` line, whatever tool, agent, or model name CONTRIBUTING.md or a repository `AGENTS.md` prescribes. Several models from several vendors and several sessions share the work, and no single session knows all of them, so do not list them. Use `Assisted-by: AI Collective` instead only when the user says that they wrote most of the commit. Never put an AI name in the commit author or in a `Signed-off-by` line. `scripts/pre-push-check.sh` rejects a commit without the trailer or with the trailer after the signoff.
+- AI attribution in `repo/*` and `worktree/*`: `longhorn/longhorn` CONTRIBUTING.md ("AI-Assisted Contributions") requires a trailer in each commit that holds AI-generated or AI-assisted content, so add it to every such commit. The trailer is always `Co-authored-by: AI Collective <user@mail.address>`, written once, on the line directly before the `Signed-off-by` line, whatever tool, agent, or model name CONTRIBUTING.md or a repository `AGENTS.md` prescribes. `user@mail.address` is a placeholder: use the address that the user's own instructions (for example a personal `AGENTS.md`) give for this trailer; when they give none, use the email address of the verified `Signed-off-by` identity. Never invent an address, and never copy an address from an example or from another contributor's commit. Several models from several vendors and several sessions share the work, and no single session knows all of them, so do not list them. Use `Assisted-by: AI Collective` instead only when the user says that they wrote most of the commit. Never put an AI name in the commit author or in a `Signed-off-by` line. `scripts/pre-push-check.sh` rejects a commit without the trailer or with the trailer after the signoff.
 - AI attribution outside `repo/*` and `worktree/*` (for example the workspace repository): add none unless the user asks; then use the same trailer and position.
 - Outside `repo/*`, include signoff only when the applicable repository guidance requires it.
 - Use a verified contributor identity. Never invent a name or email address.
@@ -90,6 +90,6 @@ longhorn/longhorn-12345
 
 Authorize the request before loading the volume encryption secret.
 
-Co-authored-by: AI Collective <coldturnip@gmail.com>
+Co-authored-by: AI Collective <user@mail.address>
 Signed-off-by: Raphanus Lo <yunchang.lo@suse.com>
 ```
