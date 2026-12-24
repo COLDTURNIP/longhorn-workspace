@@ -118,7 +118,9 @@ untracked=$(g ls-files --others --exclude-standard | wc -l)
 # only at the start of a word or after ./, so spdk_repo/ or owner/repo/ do
 # not match. Keep the expression equal to the one in scripts/pr-sync.sh.
 workspace_ref_re='skill://|(^|[^[:alnum:]_./-])(\./)?(repo|worktree|ticket)/'
-ai_trailer_re='^(Co-authored-by: AI Collective <[^<>@ ]+@[^<>@ ]+>|Assisted-by: AI Collective)$'
+ai_trailer_re='^(Co-authored-by: [^<>]*[^<> ] <[^<>@ ]+@[^<>@ ]+>|Assisted-by: [^<>]*[^<> ])$'
+# Names of AI tools that must not certify the DCO in a Signed-off-by line.
+ai_signoff_re='^Signed-off-by: .*(AI Collective|Claude|Copilot|ChatGPT|GPT-|Codex|Gemini|Cursor|anthropic[.]com|openai[.]com)'
 section "commits"
 if [ "$count" -eq 0 ]; then
   record commits FAIL "no commit between the base and HEAD"
@@ -143,10 +145,10 @@ else
       { prev = $0 }
       END { print (ok ? 1 : 0) }')
     if [ "$ai_ok" != 1 ]; then
-      printf '%s: no AI trailer directly before Signed-off-by; want "Co-authored-by: AI Collective <user@mail.address>" (or "Assisted-by: AI Collective")\n' "${c:0:12}"
+      printf '%s: no AI trailer directly before Signed-off-by; want "Co-authored-by: <AI tool name> <email>" (or "Assisted-by: <AI tool name>")\n' "${c:0:12}"
       commit_fail=1
     fi
-    if printf '%s\n' "$msg" | grep -Eq '^Signed-off-by: AI Collective'; then
+    if printf '%s\n' "$msg" | grep -Eiq "$ai_signoff_re"; then
       printf '%s: an AI name in a Signed-off-by line\n' "${c:0:12}"
       commit_fail=1
     fi

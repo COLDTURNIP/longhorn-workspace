@@ -64,11 +64,12 @@ folder layout. The skills use these parts of it:
   The user posts it.
 - **AI disclosure** (`longhorn/longhorn` CONTRIBUTING.md, "AI-Assisted
   Contributions"): a new issue body and a pull request body end with one
-  line `AI assistance: AI Collective was used to <what it did>. I have
+  line `AI assistance: <AI tool names> was used to <what it did>. I have
   reviewed, understood, and tested all of the changes.` For an issue, write
-  `... I have reviewed and understood all of the content.` Name the tools
-  only as `AI Collective`: the sessions and models that share the work
-  change, and no single session knows all of them. A comment or review
+  `... I have reviewed and understood all of the content.` Name each AI
+  tool that was used, as CONTRIBUTING.md requires
+  (https://github.com/longhorn/longhorn/blob/master/CONTRIBUTING.md#ai-assisted-contributions),
+  unless the user's own instructions set a different name. A comment or review
   reply draft needs no disclosure line, but the user must be able to
   explain it, so keep it short and give the evidence for each claim.
 

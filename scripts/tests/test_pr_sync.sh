@@ -144,7 +144,7 @@ check "a longhorn body without the AI disclosure line is refused" $?
 rm -f "$EDITS"; body="#### Body
 new
 
-AI assistance: AI Collective was used to write the change. I have reviewed, understood, and tested all of the changes."
+AI assistance: ExampleAI was used to write the change. I have reviewed, understood, and tested all of the changes."
 remote "old" "$body"; draft 7 "new" "$body"; sed -i 's|^repo: o/r$|repo: longhorn/r|' "$T/pr.md"
 bash "$SCRIPT" "$T/pr.md" --apply >/dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(edits)" = 1 ] && [ "$(jq -r .title "$STATE")" = new ]

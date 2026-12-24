@@ -31,7 +31,7 @@ expect() { # <name> <expected status> <expected text or ""> <args...>
   fi
 }
 
-AI='Co-authored-by: AI Collective <user@mail.address>'
+AI='Co-authored-by: ExampleAI <noreply@example.com>'
 SIGN='Signed-off-by: Test User <test@example.com>'
 # The trailers of a commit that passes: the AI trailer, then the signoff.
 SOB="$AI
@@ -74,8 +74,9 @@ printf 'hello\n' > "$r/new.txt"
 commit "$r" "feat: add new" "longhorn/longhorn-1"
 expect "missing signoff fails" 1 "no Signed-off-by trailer" --repo "$r"
 
-# AI attribution trailer: missing, after the signoff, with another name, or
-# as the signoff; Assisted-by passes.
+# AI attribution trailer: missing, after the signoff, without an address, or
+# an AI name as the signoff fails; any tool name, Assisted-by, and several
+# trailers pass.
 ai_case() { # <name> <want> <text> <trailers>
   local r=$TMP/ai-$RANDOM
   new_repo "$r"
@@ -90,13 +91,16 @@ $4"
 ai_case "missing AI trailer fails" 1 "no AI trailer directly before Signed-off-by" "$SIGN"
 ai_case "AI trailer after signoff fails" 1 "no AI trailer directly before Signed-off-by" "$SIGN
 $AI"
-ai_case "AI trailer with a model name fails" 1 "no AI trailer directly before Signed-off-by" "Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+ai_case "AI trailer without an address fails" 1 "no AI trailer directly before Signed-off-by" "Co-authored-by: ExampleAI
+$SIGN"
+ai_case "AI trailer with a model name passes" 0 "commits       ok" "Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
 $SIGN"
 ai_case "AI name as signoff fails" 1 "an AI name in a Signed-off-by line" "$AI
-Signed-off-by: AI Collective <user@mail.address>"
-ai_case "AI trailer with any address passes" 0 "commits       ok" "Co-authored-by: AI Collective <someone@example.org>
+Signed-off-by: Claude <noreply@anthropic.com>"
+ai_case "two AI trailers pass" 0 "commits       ok" "Co-authored-by: OtherAI <bot@example.org>
+$AI
 $SIGN"
-ai_case "Assisted-by trailer passes" 0 "commits       ok" "Assisted-by: AI Collective
+ai_case "Assisted-by trailer passes" 0 "commits       ok" "Assisted-by: ExampleAI
 $SIGN"
 ai_case "human co-author before AI trailer passes" 0 "commits       ok" "Co-authored-by: Other Person <other@example.com>
 $AI

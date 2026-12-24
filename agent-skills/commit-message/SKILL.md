@@ -18,7 +18,7 @@ Use this exact layout:
 
 <what changed and why>
 
-Co-authored-by: AI Collective <user@mail.address>
+Co-authored-by: <AI tool name> <email address provided by the tool>
 Signed-off-by: <verified name> <verified email>
 ```
 
@@ -32,8 +32,8 @@ Rules:
 - Keep the complete message ASCII-only; verify it with `skill://ascii-scanner` (`ascii-checker.sh --commit-message`).
 - Write the explanatory body in STE as `docs/agents/writing-style.md` describes; the header follows Conventional Commits.
 - For changes committed in `repo/*`, include the DCO `Signed-off-by` trailer required by `repo/AGENTS.md`.
-- AI attribution in `repo/*` and `worktree/*`: `longhorn/longhorn` CONTRIBUTING.md ("AI-Assisted Contributions") requires a trailer in each commit that holds AI-generated or AI-assisted content, so add it to every such commit. The trailer is always `Co-authored-by: AI Collective <user@mail.address>`, written once, on the line directly before the `Signed-off-by` line, whatever tool, agent, or model name CONTRIBUTING.md or a repository `AGENTS.md` prescribes. `user@mail.address` is a placeholder: use the address that the user's own instructions (for example a personal `AGENTS.md`) give for this trailer; when they give none, use the email address of the verified `Signed-off-by` identity. Never invent an address, and never copy an address from an example or from another contributor's commit. Several models from several vendors and several sessions share the work, and no single session knows all of them, so do not list them. Use `Assisted-by: AI Collective` instead only when the user says that they wrote most of the commit. Never put an AI name in the commit author or in a `Signed-off-by` line. `scripts/pre-push-check.sh` rejects a commit without the trailer or with the trailer after the signoff.
-- AI attribution outside `repo/*` and `worktree/*` (for example the workspace repository): add none unless the user asks; then use the same trailer and position.
+- AI attribution in `repo/*` and `worktree/*`: follow `longhorn/longhorn` CONTRIBUTING.md, "AI-Assisted Contributions" (https://github.com/longhorn/longhorn/blob/master/CONTRIBUTING.md#ai-assisted-contributions). Each commit that holds AI-generated or AI-assisted content gets one trailer for each AI tool that was used, on the lines directly before the `Signed-off-by` line: `Co-authored-by: <AI tool name> <email address provided by the tool>` when the tool generated a substantial part of the commit (also when you are not sure), or `Assisted-by: <AI tool name>` when the user wrote most of the commit. Use the name and the address that the tool itself provides (for example the trailer that the agent harness suggests); never invent an address. When the user's own instructions (for example a personal `AGENTS.md`) set a different name or address for these trailers, use them. Never put an AI name in the commit author or in a `Signed-off-by` line. `scripts/pre-push-check.sh` rejects a commit without a `Co-authored-by` or `Assisted-by` trailer directly before the signoff.
+- AI attribution outside `repo/*` and `worktree/*` (for example the workspace repository): add none unless the user asks; then use the same trailers and position.
 - Outside `repo/*`, include signoff only when the applicable repository guidance requires it.
 - Use a verified contributor identity. Never invent a name or email address.
 
@@ -66,7 +66,7 @@ Rules:
 5. Draft the body and trailer.
    - Put the verified issue key on the first non-empty body line.
    - Add a separate paragraph stating what changed and why it is correct.
-   - Add the AI attribution trailer when the rules above require it, then the verified `Signed-off-by` trailer when required.
+   - Add the AI attribution trailers when the rules above require it, then the verified `Signed-off-by` trailer when required.
 
 6. Validate before presenting or applying.
    - Confirm the header matches `<type>[optional scope]: <description>`.
@@ -90,6 +90,6 @@ longhorn/longhorn-12345
 
 Authorize the request before loading the volume encryption secret.
 
-Co-authored-by: AI Collective <user@mail.address>
+Co-authored-by: ExampleAI <noreply@example.com>
 Signed-off-by: Raphanus Lo <yunchang.lo@suse.com>
 ```

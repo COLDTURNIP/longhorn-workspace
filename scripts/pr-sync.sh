@@ -46,7 +46,7 @@
 # ticket/): a reader on GitHub cannot resolve them.
 #
 # For a longhorn/* repository, the body must hold a line that starts with
-# "AI assistance: AI Collective" (longhorn/longhorn CONTRIBUTING.md,
+# "AI assistance: <AI tool names>" (longhorn/longhorn CONTRIBUTING.md,
 # "AI-Assisted Contributions").
 #
 # Exit codes: 0 done (or no change), 1 refused (remote change, bad file,
@@ -127,8 +127,8 @@ if [ "$rc" -eq 0 ]; then
 elif [ "$rc" -ne 1 ]; then
   echo "pr-sync: grep exit $rc in the workspace path check" >&2; exit 1
 fi
-if [[ $repo == longhorn/* ]] && ! grep -q '^AI assistance: AI Collective\b' "$tmp/body"; then
-  echo "pr-sync: the body has no AI disclosure line; end it with \"AI assistance: AI Collective was used to <what it did>. ...\"" >&2
+if [[ $repo == longhorn/* ]] && ! grep -Eq '^AI assistance: [^[:space:]]' "$tmp/body"; then
+  echo "pr-sync: the body has no AI disclosure line; end it with \"AI assistance: <AI tool names> was used to <what it did>. ...\"" >&2
   exit 1
 fi
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
