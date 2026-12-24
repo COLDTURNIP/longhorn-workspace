@@ -51,8 +51,10 @@ replies on the pull request.
 After each push, run `bash scripts/pr-copilot.sh request <target>`. It skips
 the request when Copilot is already a requested reviewer.
 
-Then wait for the review of the new head. GitHub sends no event for a
-review, so the wait polls:
+Then wait for the review of the new head. The wait counts only a review
+after the recorded time of the request, so it also works after a request
+with no push (replies only). GitHub sends no event for a review, so the
+wait polls:
 
 - To keep working while Copilot reviews, run
   `bash scripts/pr-copilot.sh wait <target> --bg --timeout 2700`. With `hc`,

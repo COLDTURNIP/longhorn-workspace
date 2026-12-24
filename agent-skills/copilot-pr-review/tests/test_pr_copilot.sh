@@ -12,7 +12,7 @@ TEMP=$(mktemp -d)
 trap 'rm -rf -- "$TEMP"' EXIT
 mkdir -p "$TEMP/bin" "$TEMP/bin-nohc" "$TEMP/state"
 export FAKE_STATE="$TEMP/state" GH_FAKE_LOG="$TEMP/gh.log" HC_FAKE_LOG="$TEMP/hc.log"
-export PR_COPILOT_POLL_SECONDS=0 TMPDIR="$TEMP"
+export PR_COPILOT_POLL_SECONDS=0 TMPDIR="$TEMP" PR_COPILOT_STATE_DIR="$TEMP/pcstate"
 unset PR_REVIEW_OWNER GH_TOKEN
 fails=0
 
@@ -44,9 +44,14 @@ case "$1 $2" in
         # the head. Before that, Copilot reviewed an old head only, and a
         # human with "copilot" in the login reviewed the head.
         n=$(state polls 0); echo $((n + 1)) >"$FAKE_STATE/polls"
-        reviews='{"author":{"login":"copilot-pull-request-reviewer"},"commit":{"oid":"oldsha"}},{"author":{"login":"my-copilot-fan"},"commit":{"oid":"headsha"}}'
+        reviews='{"author":{"login":"copilot-pull-request-reviewer"},"commit":{"oid":"oldsha"},"submittedAt":"2026-01-01T00:00:00Z"},{"author":{"login":"my-copilot-fan"},"commit":{"oid":"headsha"},"submittedAt":"2026-06-01T00:00:00Z"}'
+        # old_head_review: Copilot already reviewed the head before the
+        # last request (a request after replies, with no push).
+        if [ -e "$FAKE_STATE/old_head_review" ]; then
+          reviews="$reviews,{\"author\":{\"login\":\"copilot-pull-request-reviewer\"},\"commit\":{\"oid\":\"$HEAD\"},\"submittedAt\":\"2026-01-01T00:00:00Z\"}"
+        fi
         if [ "$n" -ge "$(state reviewed_after 999)" ]; then
-          reviews="$reviews,{\"author\":{\"login\":\"copilot-pull-request-reviewer\"},\"commit\":{\"oid\":\"$HEAD\"}}"
+          reviews="$reviews,{\"author\":{\"login\":\"copilot-pull-request-reviewer\"},\"commit\":{\"oid\":\"$HEAD\"},\"submittedAt\":\"2026-06-01T00:00:00Z\"}"
         fi
         answer "{\"data\":{\"repository\":{\"pullRequest\":{\"headRefOid\":\"$HEAD\",\"reviews\":{\"nodes\":[$reviews]}}}}}" ;;
     esac ;;
@@ -97,7 +102,7 @@ check() { # <name> <status of the check>
 has() { grep -qF -- "$2" <<<"$1"; }
 line_of() { grep -n -- "$1" "$GH_FAKE_LOG" | head -1 | cut -d: -f1; }
 reset() {
-  rm -rf -- "${FAKE_STATE:?}"/* "$GH_FAKE_LOG" "$HC_FAKE_LOG" "$TEMP"/pr-copilot-env.*
+  rm -rf -- "${FAKE_STATE:?}"/* "$GH_FAKE_LOG" "$HC_FAKE_LOG" "$TEMP"/pr-copilot-env.* "$PR_COPILOT_STATE_DIR"
   touch "$GH_FAKE_LOG" "$HC_FAKE_LOG"
 }
 # Each check reads the status of the command before it.
@@ -111,6 +116,8 @@ v=$(line_of '^pr view 7 -R o/r --json reviewRequests'); e=$(line_of '^pr edit 7 
 [ -n "$v" ] && [ -n "$e" ] && [ "$v" -lt "$e" ]
 check "request reads the review requests, then runs gh pr edit --add-reviewer @copilot" $?
 has "$out" "requested Copilot on https://github.com/o/r/pull/7"; check "request prints the pull request" $?
+grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$PR_COPILOT_STATE_DIR/o_r_7.requested"
+check "request records its UTC time" $?
 
 reset; echo '[{"__typename":"Bot","login":"copilot-pull-request-reviewer"}]' >"$FAKE_STATE/requests"
 out=$(bash "$SCRIPT" request o/r#7)
@@ -158,6 +165,35 @@ reset
 bash "$SCRIPT" wait o/r#7 --timeout 0 >/dev/null 2>&1; s=$?
 [ "$s" -eq 1 ]; check "wait exits 1 on a timeout" $?
 
+# wait for a review after the request (same head)
+recorded="$PR_COPILOT_STATE_DIR/o_r_7.requested"
+reset; touch "$FAKE_STATE/old_head_review"
+out=$(bash "$SCRIPT" wait o/r#7 --timeout 30); s=$?
+[ "$s" -eq 0 ] && [ "$(grep -c 'headRefOid' "$GH_FAKE_LOG")" -eq 1 ]
+check "wait with no recorded request counts an earlier review of the head" $?
+reset; touch "$FAKE_STATE/old_head_review"; echo 2 >"$FAKE_STATE/reviewed_after"
+mkdir -p "$PR_COPILOT_STATE_DIR"; echo 2026-03-01T00:00:00Z >"$recorded"
+out=$(bash "$SCRIPT" wait o/r#7 --timeout 30); s=$?
+[ "$s" -eq 0 ] && [ "$(grep -c 'headRefOid' "$GH_FAKE_LOG")" -eq 3 ] && has "$out" "after 2026-03-01T00:00:00Z"
+check "wait after a recorded request ignores the earlier review of the head" $?
+[ ! -e "$recorded" ]; check "wait removes the recorded time after the review" $?
+reset; touch "$FAKE_STATE/old_head_review"; echo 1 >"$FAKE_STATE/reviewed_after"
+mkdir -p "$PR_COPILOT_STATE_DIR"; echo 2026-02-01T00:00:00Z >"$recorded"
+out=$(bash "$SCRIPT" wait o/r#7 --timeout 30 --since 2026-03-01T00:00:00Z); s=$?
+[ "$s" -eq 0 ] && [ "$(grep -c 'headRefOid' "$GH_FAKE_LOG")" -eq 2 ] && [ -e "$recorded" ]
+check "wait --since ignores earlier reviews and keeps the recorded time" $?
+reset; touch "$FAKE_STATE/old_head_review"
+bash "$SCRIPT" wait o/r#7 --timeout 0 --since 2026-07-01T00:00:00Z >/dev/null 2>&1; s=$?
+[ "$s" -eq 1 ]; check "wait --since after every review times out" $?
+reset; bad=0
+for t in yesterday '2026-03-01 00:00:00' '2026-03-01T00:00:00Z"' 2026-03-01T00:00:00; do
+  bash "$SCRIPT" wait o/r#7 --since "$t" >/dev/null 2>&1; [ $? -eq 2 ] || bad=1
+done
+[ "$bad" -eq 0 ] && [ ! -s "$GH_FAKE_LOG" ]; check "wait --since rejects a malformed time before any gh call" $?
+reset; mkdir -p "$PR_COPILOT_STATE_DIR"; echo 'x" or true' >"$recorded"
+bash "$SCRIPT" wait o/r#7 --timeout 0 >/dev/null 2>&1; s=$?
+[ "$s" -eq 2 ]; check "wait refuses a malformed recorded time" $?
+
 # wait --bg with hc
 reset; echo 1 >"$FAKE_STATE/reviewed_after"; fake_cred=fake-gh-value
 out=$(GH_TOKEN="$fake_cred" bash "$SCRIPT" wait o/r#7 --bg --timeout 60)
@@ -172,6 +208,15 @@ check "the terminal loads the environment and runs the wait to its end" $?
 ! ls "$TEMP"/pr-copilot-env.* >/dev/null 2>&1; check "the terminal removes the environment file" $?
 has "$out" "next: hc wait t9" && has "$out" "then: hc read t9 --lines 5; hc rm t9"
 check "wait --bg prints the hc wait and hc read commands" $?
+reset; touch "$FAKE_STATE/old_head_review"; echo 1 >"$FAKE_STATE/reviewed_after"
+mkdir -p "$PR_COPILOT_STATE_DIR"; echo 2026-03-01T00:00:00Z >"$recorded"
+bash "$SCRIPT" wait o/r#7 --bg --timeout 30 >/dev/null
+[ "$(cat "$FAKE_STATE/child.rc")" = 0 ] && grep -q 'after 2026-03-01T00:00:00Z' "$FAKE_STATE/child.out" && [ ! -e "$recorded" ]
+check "the terminal reads the recorded request time" $?
+reset; touch "$FAKE_STATE/old_head_review"; echo 1 >"$FAKE_STATE/reviewed_after"
+bash "$SCRIPT" wait o/r#7 --bg --timeout 30 --since 2026-03-01T00:00:00Z >/dev/null
+[ "$(cat "$FAKE_STATE/child.rc")" = 0 ] && grep -q 'after 2026-03-01T00:00:00Z' "$FAKE_STATE/child.out"
+check "wait --bg passes --since to the terminal" $?
 reset; echo 99 >"$FAKE_STATE/reviewed_after"
 bash "$SCRIPT" wait o/r#7 --bg --timeout 0 >/dev/null
 [ "$(cat "$FAKE_STATE/child.rc")" = 1 ]; check "the terminal exits 1 on a timeout" $?
