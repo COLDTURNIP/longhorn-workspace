@@ -28,12 +28,16 @@
 #                 no new unexported function that only tests call
 #   go imports    go-import-check, when Go files or go.mod changed
 #   yaml          new duplicate keys in the changed YAML files
+#   size          notes only: the changed lines of <base>..HEAD outside
+#                 vendor/, the change since the last push of the branch
+#                 (origin/<branch> of a branch or jj bookmark at HEAD), and
+#                 the line budget of the "Shape:" line of the --review file
 # Every gate runs; the summary lists each result. A note does not fail a gate.
 # Exit status: 0 all gates pass, 1 a gate failed, 2 usage or environment error.
 
 set -euo pipefail
 
-usage() { sed -n '5,31p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,35p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
 repo="" base_arg="" review_file="" no_review=""
 while [ $# -gt 0 ]; do
@@ -264,6 +268,58 @@ else
     record yaml FAIL "new duplicate keys"
   fi
 fi
+
+# Size: notes that make the growth of a change visible; never a failure.
+section "size"
+changed_lines() { # <from> <to>: insertions plus deletions outside vendor/
+  g diff --shortstat "$1" "$2" -- . ':(exclude)vendor' |
+    awk '{ n = 0; for (i = 1; i < NF; i++) if ($(i + 1) ~ /^(insertion|deletion)/) n += $i; print n } END { if (NR == 0) print 0 }'
+}
+size_now=$(changed_lines "$base" HEAD)
+size_detail="$size_now changed lines outside vendor/"
+printf 'base..HEAD: %s changed lines outside vendor/\n' "$size_now"
+pushed=""
+for b in $(g for-each-ref --points-at HEAD --format='%(refname:short)' refs/heads); do
+  if g rev-parse --verify --quiet "refs/remotes/origin/$b^{commit}" >/dev/null; then
+    pushed=$b; break
+  fi
+done
+if [ -n "$pushed" ]; then
+  pushed_head=$(g rev-parse "refs/remotes/origin/$pushed")
+  if [ "$pushed_head" = "$head" ]; then
+    printf 'origin/%s: already at HEAD\n' "$pushed"
+  else
+    pushed_base=$(g merge-base "$pushed_head" "$base_ref" 2>/dev/null || true)
+    if [ -n "$pushed_base" ]; then
+      size_pushed=$(changed_lines "$pushed_base" "$pushed_head")
+      delta=$((size_now - size_pushed))
+      [ "$delta" -lt 0 ] || delta="+$delta"
+      printf 'origin/%s: %s changed lines; this push: %s\n' "$pushed" "$size_pushed" "$delta"
+      size_detail="$size_detail; last push $size_pushed ($delta)"
+    fi
+  fi
+else
+  printf 'no origin branch of a branch at HEAD: first push, or a detached HEAD\n'
+fi
+if [ -n "$review_file" ] && [ -f "$review_file" ]; then
+  if shape=$(grep -m 1 -E '^\*{0,2}Shape:' "$review_file"); then
+    budget=$(grep -oE '[0-9]+ lines?' <<<"$shape" | awk '{ n += $1 } END { print n + 0 }')
+    if [ "$budget" -gt 0 ]; then
+      printf 'Shape budget: about %s lines (%s)\n' "$budget" "$review_file"
+      if [ "$size_now" -gt "$budget" ]; then
+        printf 'note: %s changed lines are more than the Shape budget of about %s; trim the change, or give the reason in the ticket Comments\n' "$size_now" "$budget"
+        size_detail="$size_detail; over the Shape budget of about $budget"
+      else
+        size_detail="$size_detail; Shape budget about $budget"
+      fi
+    else
+      printf 'note: the Shape: line of %s has no line count\n' "$review_file"
+    fi
+  else
+    printf 'note: no Shape: line in %s (docs/agents/issue-tracker.md)\n' "$review_file"
+  fi
+fi
+record size ok "notes only: $size_detail"
 
 printf '\n== summary\n'
 printf '%s\n' "${results[@]}"

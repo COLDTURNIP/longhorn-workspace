@@ -341,6 +341,33 @@ else
   printf 'skip unread gate tests: go is not installed\n'
 fi
 
+# Size: notes on the changed lines, the last push, and the Shape budget.
+r=$TMP/size; new_repo "$r"
+printf 'a\nb\n' > "$r/new.txt"
+commit "$r" "feat: add new" "longhorn/longhorn-1
+
+$SOB"
+expect "size counts the changed lines" 0 "size          ok   notes only: 2 changed lines outside vendor/" --repo "$r"
+mkdir -p "$r/vendor"; printf 'v\nv\nv\n' > "$r/vendor/v.txt"
+commit "$r" "build: vendor" "longhorn/longhorn-1
+
+$SOB"
+expect "size skips vendor/" 0 "notes only: 2 changed lines outside vendor/" --repo "$r"
+git -C "$r" update-ref refs/remotes/origin/master HEAD
+expect "size says when origin is at HEAD" 0 "origin/master: already at HEAD" --repo "$r"
+printf 'c\nd\ne\n' >> "$r/new.txt"
+commit "$r" "fix: grow" "longhorn/longhorn-1
+
+$SOB"
+expect "size reports the growth since the last push" 0 "this push: +3" --repo "$r"
+tree=$(git -C "$r" rev-parse --short=8 'HEAD^{tree}')
+printf '**Shape:** a.go; 0 new files; about 3 lines of code and 1 line of tests.\n\nReview x tree %s: ok\n' "$tree" > "$TMP/size-ticket.md"
+expect "size notes a change over the Shape budget" 0 "over the Shape budget of about 4" --repo "$r" --review "$TMP/size-ticket.md"
+printf 'Shape: about 40 lines of code.\n\nReview x tree %s: ok\n' "$tree" > "$TMP/size-ticket2.md"
+expect "size inside the Shape budget" 0 "Shape budget about 40" --repo "$r" --review "$TMP/size-ticket2.md"
+printf 'Review x tree %s: ok\n' "$tree" > "$TMP/size-ticket3.md"
+expect "size notes a ticket with no Shape line" 0 "note: no Shape: line" --repo "$r" --review "$TMP/size-ticket3.md"
+
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"
   exit 1
