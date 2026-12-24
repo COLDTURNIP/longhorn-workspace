@@ -1,9 +1,9 @@
 ---
 name: go-import-check
-description: Use after adding or modifying Go files or go.mod under repo/* and before declaring Go implementation complete. Checks the imports of changed non-vendor files with the longhorn-manager import checker, and measures the weight of changed dependencies.
+description: Use after adding or modifying Go files or go.mod under repo/* and before declaring Go implementation complete. Checks the imports of changed non-vendor, non-generated files with the longhorn-manager import checker, and measures the weight of changed dependencies.
 compatibility: Requires Python 3 and Git.
 metadata:
-  version: "3.1"
+  version: "3.2"
 ---
 
 # Go Import Check
@@ -24,7 +24,7 @@ To check selected repositories:
 python3 agent-skills/go-import-check/scripts/check.py repo/longhorn-instance-manager repo/longhorn-manager
 ```
 
-The script checks the Go files added or modified since the merge base with the upstream default branch: committed, uncommitted, and untracked alike. `--base <ref>` names another base. It skips vendor paths, as the CI workflow does. A failure blocks completion.
+The script checks the Go files added or modified since the merge base with the upstream default branch: committed, uncommitted, and untracked alike. `--base <ref>` names another base. It skips vendor paths, as the CI workflow does. It also skips generated files: a file with a line that matches `^// Code generated .* DO NOT EDIT\.$` before the package clause (the Go convention, https://go.dev/s/generatedcode), such as `*.pb.go` from protoc. The line `<repo>: skipped N generated Go file(s)` names them. Fix the imports of a generated file in its generator, not in the file. A failure blocks completion.
 
 To check a revision that is not the working copy, such as a commit under review, add `--head <rev>`:
 
@@ -38,7 +38,7 @@ For each repository named on the command line it prints either the number of fil
 
 ## The rule
 
-Every changed Go file passes the longhorn-manager import checker (hard guardrail in the root `AGENTS.md`); this may move existing imports in that file, and it wins over a repository `AGENTS.md` that says to follow the grouping of the file.
+Every changed Go file that is not generated passes the longhorn-manager import checker (hard guardrail in the root `AGENTS.md`); this may move existing imports in that file, and it wins over a repository `AGENTS.md` that says to follow the grouping of the file.
 
 - The checker is `.github/scripts/check_go_imports.py` of `longhorn/longhorn-manager`, the written form of https://github.com/longhorn/longhorn/wiki/coding-convention#organize-package-imports. It reads the module path from the `go.mod` of the repository.
 - A repository that has its own copy (`longhorn-manager`, `cli`) runs that copy, as its CI does. Every other repository runs the copy on `upstream/master`, the default branch of `repo/longhorn-manager`; the line `Checking <repo>: ...` names the revision. The gate does not use `upstream/HEAD`: a stale symref can point at an old checker. When `upstream/master` does not exist, the gate stops with status 2: fetch `upstream` in `repo/longhorn-manager`.

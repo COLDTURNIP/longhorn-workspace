@@ -9,12 +9,17 @@ branch) of repo/longhorn-manager, read with git show at run time, so the gate
 follows the CI checker without a vendored copy that can go stale. The checker
 reads the module path from the go.mod of the repository.
 
+Generated files (a "// Code generated ... DO NOT EDIT." line before the
+package clause, such as *.pb.go) are skipped: a generator writes their imports,
+and a hand fix is lost at the next generation.
+
 By default the gate reads the working tree. With --head <rev> it reads the
 files at <rev> with git show and writes them, with the go.mod at <rev>, into a
 temporary directory, so a review of a revision leaves the checkout as it is.
 """
 
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,6 +57,41 @@ def eligible_go_file(path: str) -> bool:
     """Select the files that the CI workflow selects: Go files outside vendor."""
     candidate = Path(path)
     return candidate.suffix == ".go" and "vendor" not in candidate.parts[:-1]
+
+
+# The Go convention for generated files (https://go.dev/s/generatedcode): a
+# line comment that matches this pattern, before the package clause.
+GENERATED_MARKER = re.compile(rb"^// Code generated .* DO NOT EDIT\.\r?$")
+
+
+def is_generated(content: bytes) -> bool:
+    """Return True when the Go source has the generated-code marker."""
+    for line in content.splitlines():
+        if line.startswith(b"package "):
+            return False
+        if GENERATED_MARKER.match(line):
+            return True
+    return False
+
+
+def split_generated(files: list[str], read) -> tuple[list[str], list[str]]:
+    """Split files into (to check, generated); read(path) returns the bytes or None."""
+    checked: list[str] = []
+    generated: list[str] = []
+    for path in files:
+        content = read(path)
+        if content is not None and is_generated(content):
+            generated.append(path)
+        else:
+            checked.append(path)
+    return checked, generated
+
+
+def read_file(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 UPSTREAM_REFS = (
@@ -255,14 +295,25 @@ def check_repositories(root: Path, args: argparse.Namespace, temporary: Path) ->
             files, base_label = changed_go_files_at(repo, args.base, args.head)
             range_label = f" in {base_label}..{args.head}"
             unchanged = f"no changed Go files{range_label}"
+            head = args.head
+            files, generated = split_generated(
+                files, lambda path: git_blob(repo, head, path)
+            )
         else:
             if not (repo / "go.mod").is_file():
                 raise RuntimeError(f"not a Go repository: {repo}")
             files, _, base_label = changed_go_files(repo, args.base)
             range_label = ""
             unchanged = f"no changed Go files since {base_label}"
+            files, generated = split_generated(files, lambda path: read_file(repo / path))
+        if generated:
+            print(
+                f"{repo.name}: skipped {len(generated)} generated Go file(s)"
+                f"{range_label}: {', '.join(generated)}",
+                flush=True,
+            )
         if not files:
-            if args.repositories:
+            if args.repositories and not generated:
                 print(f"{repo.name}: {unchanged}")
             continue
         checked_repositories += 1
