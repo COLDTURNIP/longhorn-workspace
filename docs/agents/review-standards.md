@@ -74,11 +74,14 @@ behavior, not related`. A P0 is only for the first two labels.
 
 ## Earned surface
 
-For each added hunk, answer: what fails when it is deleted? Name one of: a
-caller (`git grep`), a test that goes red, a reachable state of "Runtime
-cases", or the sentence of the ticket, the spec, or the LEP that asks for
-it. A hunk with no answer is a finding, and the fix deletes it. Upstream
-lines follow "Smallest diff". The cases below are the usual ones.
+For each added hunk, answer: what fails in production when it is deleted?
+Name one of: a production caller (`git grep`), a reachable state of
+"Runtime cases", or the sentence of the ticket, the spec, or the LEP that
+asks for this code (a LEP failure-mode row that it lists as a documented
+limit asks for no code). A test that goes red is not an answer: a test
+proves code, it does not earn it. A hunk with no answer is a finding, and
+the fix deletes it, with its tests. Upstream lines follow "Smallest diff".
+The cases below are the usual ones.
 
 Each new exported function, constructor variant, parameter, struct field,
 option type, check, and test hook has a user. Find the user with `git grep`
@@ -105,6 +108,28 @@ in the repository and in the sibling repositories that vendor it.
 - An existing exported function keeps its results and its errors. A change
   of either is a finding unless the ticket asks for it; new behavior goes
   into a new function.
+
+## Trust boundary
+
+A trust boundary is where a value enters from outside the code of the
+change: a user, the API server through a webhook, a setting, a file, a
+remote process, another repository. Validate a value one time, at its
+boundary.
+
+- A value that only this code writes, and reads back unchanged (an
+  argument that the manager writes into a pod spec, a status field that
+  one controller sets), is trusted. A parser, a check, or an error path for
+  a malformed form of it is a finding: name the writer and the code that
+  keeps the value unchanged.
+- A state that an invariant prevents (an immutable field, an input that a
+  validator rejects, a single writer) is unreachable. A guard, a log, or a
+  test for it is a finding: name the invariant.
+- A rule has one owner, the package that validates or computes it. The
+  tests of the rule are in that package. Callers in other packages trust
+  the result and do not test the rule again.
+- When an upstream helper or field already gives the value (`git grep` in
+  the repository), new code uses it; a second reader of the same value is a
+  finding.
 
 ## Tests
 
@@ -187,7 +212,8 @@ is a finding. Then check:
 
 - For each new path, list the states that it can meet: an unknown state, a
   failure after a partial update, a concurrent operation, and a zero match.
-  Each state is handled, or a named precondition prevents it. Cite the code
+  Each state is handled, or a named precondition prevents it ("Trust
+  boundary": a state that an invariant prevents gets no code). Cite the code
   that enforces the precondition on this path; a precondition that this
   path does not enforce is a finding.
 - A finding about a race (a writer that runs between two steps of the

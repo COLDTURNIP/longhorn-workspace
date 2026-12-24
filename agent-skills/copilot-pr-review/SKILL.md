@@ -92,8 +92,13 @@ Put each Copilot finding in one class:
 - **A - answer.** The claim is false for the current code, repeats a settled
   decision, is out of the scope of the pull request, or its fix causes other
   problems. You have the evidence or the decision to show.
-- **B - fix.** The claim is valid and the fix needs no design decision. All
-  are true:
+  - **Unreachable** is an A: the claim needs a state that an invariant
+    prevents, for example a value that only this code writes, a field that
+    the API cannot change, or an input that a validator already rejects.
+    Name the invariant and the code that enforces it. The reply explains the
+    invariant; the code gets no guard and no test for that state.
+- **B - fix.** The claim is valid, the defect can occur in production, and
+  the fix needs no design decision. All are true:
   - the fix changes only files that the pull request changes, and their tests;
   - it changes no public API, schema, CRD, setting default, or dependency;
   - it keeps the scope and non-goals that the pull request body states;
