@@ -260,3 +260,37 @@ The Spec axis and a design-document review apply this section.
   teardown, or another pull request.
 - The text of an accepted design document stays. A change after the
   acceptance goes into a new dated update section.
+
+## Subtraction
+
+The Subtraction axis of `skill://code-review` runs as a third `reviewer`
+agent, beside the Standards axis and the Spec axis. It answers one
+question: what can go, with no change of behavior? It reads the whole diff
+of the pull request (`<base>..<head>`), not only the last change, and
+applies "Earned surface", "Trust boundary", and the "One owner" rule of
+"Tests" to each hunk. It also reads `docs/agents/upstream-reviewer-preferences.md`.
+
+Its report has a section `Removal candidates`, one line each: the hunk or
+the test, what replaces it (an upstream helper, a field, one test of the
+owner package, nothing), and the proof that behavior stays:
+
+- for code: the production caller or the invariant that makes it
+  unnecessary;
+- for a test: the test that proves the same claim (its name and row), or
+  the invariant that makes the claim unreachable.
+
+An empty section says what the axis checked.
+
+### Two phases
+
+- **Ticket phase** (each review of a ticket): the removal candidates of
+  tests are notes. They do not stop a push. A test that `skill://tdd` wrote
+  as a scaffold for a step can stay until the consolidation.
+- **Consolidation** (one time for each pull request, before the first
+  request for a human review): every removal candidate is a finding. Apply
+  them in one child commit: remove the duplicate tests, merge the cases of
+  one function into one table, and remove the code that has no production
+  answer. Then make each removed test's production lines wrong one at a
+  time, for a sample of at least one line per removed test, and record that
+  a remaining test goes red. Record the result in the ticket `## Comments`:
+  `Consolidation <repository> tree <first 8 digits of the tree id>: <result>`.
