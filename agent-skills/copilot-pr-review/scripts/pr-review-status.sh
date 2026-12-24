@@ -26,13 +26,27 @@ query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullReq
   url headRefOid isDraft body
   commits(last:1){nodes{commit{oid tree{oid}}}}
   reviews(last:20){nodes{author{login} state submittedAt body commit{oid tree{oid}}}}
-  reviewThreads(first:100){nodes{isResolved isOutdated
+  }}}'
+# Review threads are paged: a pull request can have more than 100.
+threads_query='query($o:String!,$r:String!,$n:Int!,$after:String){repository(owner:$o,name:$r){pullRequest(number:$n){
+  reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated
     comments(first:20){nodes{databaseId author{login} path line originalLine body}}}}}}}'
 
 for arg in "$@"; do
   resolve_target pr-review-status "$arg"
   json=$(gh api graphql -f query="$query" -F o="$owner" -F r="$name" -F n="$number" 2>/dev/null) ||
     { echo "pr-review-status: cannot read $owner/$name#$number" >&2; exit 2; }
+  threads='[]'; after=""
+  while :; do
+    args=(-F o="$owner" -F r="$name" -F n="$number")
+    [ -n "$after" ] && args+=(-f after="$after")
+    page=$(gh api graphql -f query="$threads_query" "${args[@]}" 2>/dev/null) ||
+      { echo "pr-review-status: cannot read the threads of $owner/$name#$number" >&2; exit 2; }
+    threads=$(jq -c --argjson acc "$threads" '$acc + .data.repository.pullRequest.reviewThreads.nodes' <<<"$page")
+    [ "$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' <<<"$page")" = true ] || break
+    after=$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor' <<<"$page")
+  done
+  json=$(jq -c --argjson t "$threads" '.data.repository.pullRequest.reviewThreads = {nodes: $t}' <<<"$json")
   jq -r "$COPILOT_JQ"'
     def kind: if is_copilot then "copilot" else "human" end;
     def oneline: gsub("<[^>]+>"; "") | gsub("\\s+"; " ") | .[0:220];

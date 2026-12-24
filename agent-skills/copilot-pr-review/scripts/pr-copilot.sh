@@ -117,11 +117,20 @@ case $action in
       resolve=false
     fi
     [ -s "$body_file" ] || { echo "pr-copilot: empty or missing body file $body_file" >&2; exit 2; }
-    thread=$(gh api graphql -F o="$owner" -F r="$name" -F n="$number" -f query='query($o:String!,$r:String!,$n:Int!){
-      repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved
-        comments(first:1){nodes{databaseId author{login}}}}}}}}' \
-      --jq ".data.repository.pullRequest.reviewThreads.nodes[] | select(.comments.nodes[0].databaseId == $comment_id)") ||
-      { echo "pr-copilot: cannot read threads of $target" >&2; exit 2; }
+    # Page through all review threads: a pull request can have more than 100.
+    thread=""; after=""
+    while :; do
+      args=(-F o="$owner" -F r="$name" -F n="$number")
+      [ -n "$after" ] && args+=(-f after="$after")
+      page=$(gh api graphql "${args[@]}" -f query='query($o:String!,$r:String!,$n:Int!,$after:String){
+        repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$after){
+          pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:1){nodes{databaseId author{login}}}}}}}}') ||
+        { echo "pr-copilot: cannot read threads of $target" >&2; exit 2; }
+      thread=$(jq -c ".data.repository.pullRequest.reviewThreads.nodes[] | select(.comments.nodes[0].databaseId == $comment_id)" <<<"$page")
+      [ -n "$thread" ] && break
+      [ "$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' <<<"$page")" = true ] || break
+      after=$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor' <<<"$page")
+    done
     [ -n "$thread" ] || { echo "pr-copilot: no thread starts with comment $comment_id" >&2; exit 2; }
     author=$(jq -r '.comments.nodes[0].author.login // "ghost"' <<<"$thread")
     if [ "$(jq -r "$COPILOT_JQ"'.comments.nodes[0].author.login | is_copilot' <<<"$thread")" != true ]; then
