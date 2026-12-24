@@ -40,6 +40,9 @@ New logic goes where the repository already puts logic of the same kind,
 and a new retry uses the retry pattern that the repository already uses.
 Structured data (JSON, YAML, a command output with a defined format) is read
 with a parser; string operations that parse structured data are a finding.
+A new line uses the form that upstream already uses for the same thing when
+both give the same result (a listen address `:<port>`, a `string` setting
+value); a conversion to another type and back is a finding.
 
 ## Reviewer intent
 
@@ -130,6 +133,9 @@ boundary.
 - When an upstream helper or field already gives the value (`git grep` in
   the repository), new code uses it; a second reader of the same value is a
   finding.
+- An input is normalized (trimmed, lower-cased) one time, at its entry,
+  for example in the webhook mutator. A reader that normalizes it again is
+  a finding.
 
 ## Tests
 
@@ -150,7 +156,8 @@ is a finding. Then check:
   function.
 - Table: the cases of one function are rows of one table with `name`, the
   inputs, and `want...` / `wantErr` fields. Each row states its input and
-  its expected result. Loops that generate the cases are a finding.
+  its expected result. Loops that generate the cases are a finding. Two
+  cases with the same setup are one case that checks all the results.
 - Seam: the test calls the production function that passes the value on. A
   test that replaces that function with test code, or that calls a
   constructor when a server method or a command wires the value, is a
@@ -158,8 +165,8 @@ is a finding. Then check:
 - One owner: a case that checks the behavior of another package (its
   parser, its validator) belongs to that package. A case that another test
   already proves is a finding.
-- A test of a constant, of a version number, or of a field that only tests
-  read is a finding.
+- A test of a constant, of a version number, of a type conversion, or of a
+  field that only tests read is a finding.
 
 ## Words
 
@@ -172,13 +179,16 @@ is a finding. Then check:
   two different texts.
 - A decision that an operator must find in a support bundle (which address,
   which mode, which fallback) is logged one time, where the code makes it.
+  A log field that repeats what the pod arguments or a status field already
+  show is a finding.
 - The log level fits the event: compare it with the level that the
   repository uses for an event of the same kind. The log fields identify the
   object (for example the name of the volume and of the node).
 - A condition that is not obvious, and a known limit, get a one-line comment
   that says why.
 - A new name is clearly different from the nearest existing name, and says
-  what the thing is to its caller.
+  what the thing is to its caller. A setting name says what the user
+  selects; a word that hides a strict behavior ("preferred") is a finding.
 - A sentence in the commit message or in the pull request body that says
   what the code does is a claim. Check each claim against the diff; a false
   claim is a finding.
@@ -205,8 +215,10 @@ is a finding. Then check:
 - A value that can be nil, empty, or absent on this path (a pointer, a map
   entry, a list, an optional field) has a guard before each use that cannot
   handle that value. Name the input that brings that value. A guard for a
-  value that a caller or a validator already rejects is a finding: name
-  that check.
+  value that cannot reach this path is a finding ("Trust boundary").
+- An error of one sub-step stops only that sub-step. An error that stops a
+  whole sync (for example a refresh that also updates the size and the
+  rebuild status) for one sub-step is a finding.
 
 ## Runtime cases
 
@@ -234,6 +246,8 @@ user-facing behavior.
   example a detach, a restart, or a downtime), and the scope of the change.
 - A change of user-facing behavior gets an important note in the user
   documentation.
+- A setting description gives the main points: what it selects, the
+  values, and the disruptive steps. The details go to the documentation.
 
 ## Companion updates
 
@@ -268,7 +282,9 @@ agent, beside the Standards axis and the Spec axis. It answers one
 question: what can go, with no change of behavior? It reads the whole diff
 of the pull request (`<base>..<head>`), not only the last change, and
 applies "Earned surface", "Trust boundary", and the "One owner" rule of
-"Tests" to each hunk. It also reads `docs/agents/upstream-reviewer-preferences.md`.
+"Tests" to each hunk. A rule that a maintainer review teaches goes into the
+section of this file that it belongs to, with the pull request as its
+source in the commit message.
 
 Its report has a section `Removal candidates`, one line each: the hunk or
 the test, what replaces it (an upstream helper, a field, one test of the
@@ -292,5 +308,8 @@ An empty section says what the axis checked.
   one function into one table, and remove the code that has no production
   answer. Then make each removed test's production lines wrong one at a
   time, for a sample of at least one line per removed test, and record that
-  a remaining test goes red. Record the result in the ticket `## Comments`:
-  `Consolidation <repository> tree <first 8 digits of the tree id>: <result>`.
+  a remaining test goes red. Record the result in the ticket `## Comments`,
+  with the line counts in the form of the Trim line ("Change shape" in
+  `repo/AGENTS.md`): `Consolidation <repository> tree <first 8 digits of the
+  tree id>: <before> -> <after> changed lines, <result>`. Also check that
+  each ticket of the pull request has its Trim line.
