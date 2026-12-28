@@ -303,7 +303,8 @@ else
 fi
 if [ -n "$review_file" ] && [ -f "$review_file" ]; then
   if shape=$(grep -m 1 -E '^\*{0,2}Shape:' "$review_file"); then
-    budget=$(grep -oE '[0-9]+ lines?' <<<"$shape" | awk '{ n += $1 } END { print n + 0 }')
+    # grep finds no count in a Shape: line without one; that is a note, not a failure.
+    budget=$({ grep -oE '[0-9]+ lines?' <<<"$shape" || true; } | awk '{ n += $1 } END { print n + 0 }')
     if [ "$budget" -gt 0 ]; then
       printf 'Shape budget: about %s lines (%s)\n' "$budget" "$review_file"
       if [ "$size_now" -gt "$budget" ]; then
