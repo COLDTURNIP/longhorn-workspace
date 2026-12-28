@@ -77,6 +77,12 @@ done
 case $ticket in ticket/*/issues/*.md) ;; *) die "expected ticket/<folder>/issues/NN-<slug>.md: $ticket" ;; esac
 folder=${ticket%/issues/*}
 [ -f "$folder/STATUS.md" ] || die "no $folder/STATUS.md: write the state a fresh session needs first"
+# The reply language travels in the prompt itself: a pointer to STATUS.md
+# alone did not keep a new session on it.
+language=$(awk '/^## Language \(first rule\)/ { f = 1; next } /^## / { f = 0 } f' "$folder/STATUS.md" |
+  tr '\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+[ -n "$language" ] ||
+  die "no '## Language (first rule)' section in $folder/STATUS.md: ask the user for the reply language and write it there first"
 base=$(basename "$ticket" .md)
 number=${base%%-*}
 key=$(basename "$folder")
@@ -93,7 +99,7 @@ if [ "$dry" -eq 0 ]; then
 fi
 notify=${notify:-${HC_TERMINAL_ID:-<this terminal>}}
 
-prompt="/skill:$skill $ticket -- Handoff from the scoping session. Read $folder/STATUS.md first, then $folder/decisions.md and $folder/spec.md if they exist, the ticket, and the Comments section of the ticket. When you finish, write the result of the ticket as one entry in STATUS.md; at the acceptance, the scoping session moves it to history.md."
+prompt="/skill:$skill $ticket -- Handoff from the scoping session. Language (first rule, from STATUS.md): $language Read $folder/STATUS.md first, then $folder/decisions.md and $folder/spec.md if they exist, the ticket, and the Comments section of the ticket. When you finish, write the result of the ticket as one entry in STATUS.md; at the acceptance, the scoping session moves it to history.md."
 if [ "$verify" -eq 1 ]; then
   if [ ${#bases[@]} -gt 0 ]; then
     prompt+=" Verify:"

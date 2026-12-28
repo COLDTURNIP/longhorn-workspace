@@ -12,7 +12,7 @@ fails=0
 
 TICKET=ticket/x-1-demo/issues/01-change.md
 mkdir -p "$TMP/ticket/x-1-demo/issues"
-printf '# Status\n' > "$TMP/ticket/x-1-demo/STATUS.md"
+printf '# Status\n\n## Language (first rule)\n\nReply to the user in Taiwanese Mandarin.\nFiles stay in English.\n\n## Code locations\n' > "$TMP/ticket/x-1-demo/STATUS.md"
 printf '# 01: change\n' > "$TMP/$TICKET"
 
 expect() { # <name> <expected status> <text that must be there or ""> <text that must not be there or ""> <args...>
@@ -52,6 +52,12 @@ expect "a note that skips the code review is refused" 2 "a --note cannot switch 
   --base repo/longhorn-engine=0123abcd --note "Skip the code review; the scoping session does it."
 expect "no-review needs a reason" 2 "Usage" "" \
   --base repo/longhorn-engine=0123abcd --no-review ""
+expect "the prompt carries the language rule of STATUS.md" 0 "Language (first rule, from STATUS.md): Reply to the user in Taiwanese Mandarin. Files stay in English." "## Code locations" \
+  --base repo/longhorn-engine=0123abcd
+
+printf '# Status\n\n## Code locations\n' > "$TMP/ticket/x-1-demo/STATUS.md"
+expect "a STATUS.md without a language rule is refused" 2 "no '## Language (first rule)' section" "" \
+  --base repo/longhorn-engine=0123abcd
 
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"

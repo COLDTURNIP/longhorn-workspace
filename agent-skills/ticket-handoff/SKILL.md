@@ -14,9 +14,11 @@ reports to the scoping session, so no human has to relay "it is done".
 
 ## 1. Prepare the ticket
 
-- `STATUS.md` of the ticket folder holds what a fresh session needs: keys,
-  where each repository's code goes, VCS rules the user set, live test
-  recipes. The script refuses to run without it.
+- `STATUS.md` of the ticket folder holds what a fresh session needs: the
+  `## Language (first rule)` section, keys, where each repository's code
+  goes, VCS rules the user set, live test recipes. The script refuses to run
+  without the file or without that section, and copies the section into the
+  prompt.
 - Anything this ticket needs that its text lacks (a base commit, a decision
   made since it was written, a gap an earlier ticket left, the exact
   bookmarks of an approved rewrite) goes into the ticket's `## Comments`,
@@ -162,8 +164,11 @@ with this session unless they were started with `--outlive-parent`.
    ```bash
    hc run --bg --no-parent --name scope-<org>-<id> --cwd "$PWD" \
      --label herdr.space=<space id> --label herdr.tab=tb<32 hex> \
-     -- pi "Read ticket/<folder>/handoff-orchestrator.md first and follow it. ..."
+     -- pi "Language (first rule): <the text of ## Language (first rule) of STATUS.md> Read ticket/<folder>/handoff-orchestrator.md first and follow it. ..."
    ```
+
+   Copy the language rule into the prompt itself: a pointer to the file alone
+   does not keep the successor on it.
 
    `hc get --json "$HC_TERMINAL_ID"` shows this session's `herdr.space` label.
 4. For each running ticket agent, change where it reports:
