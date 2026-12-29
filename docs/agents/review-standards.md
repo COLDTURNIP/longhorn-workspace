@@ -181,6 +181,10 @@ is a finding. Then check:
   which mode, which fallback) is logged one time, where the code makes it.
   A log field that repeats what the pod arguments or a status field already
   show is a finding.
+- A guard that skips a destructive action (a delete, a cleanup, a
+  remove) logs one warning where it skips, with the object and the reason,
+  when no caller logs the result. A guard on a path that runs in each
+  monitor cycle, such as a list filter, gets no log.
 - The log level fits the event: compare it with the level that the
   repository uses for an event of the same kind. The log fields identify the
   object (for example the name of the volume and of the node).
