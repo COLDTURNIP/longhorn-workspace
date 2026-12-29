@@ -58,10 +58,9 @@ report to the ticket `## Comments`.
   story shape does not list is class C, also when the claim is valid. Its
   packet follows "Review request beyond the requirement" in
   `docs/agents/decision-rules.md`.
-- A Copilot finding that asks for new code goes to the challenge below
-  before you give it class B. Its verdict gives the class: `confirm` and
-  `smaller-fix` are B (or C by the bullet above); `refute`, `no-trigger`,
-  and `downgrade` are A, and the reply gives the evidence or the reason.
+- A Copilot finding that asks for new code and that meets the class B
+  rules goes to the challenge below before anyone writes the fix. Step 4
+  of the challenge gives its final class.
 
 ## Challenge of add findings
 
@@ -91,15 +90,19 @@ Steps:
 
 1. Collect the add findings of the review: of the `reviewer` agents, of
    Copilot (the candidates for class B), and of the `second-finder` when
-   it runs. Write them to one file, one finding per line, with no author
-   and no confidence:
+   it runs. Give each finding to exactly one challenger, of another family
+   than its source: the findings of the `review-finder` go to the
+   `review-challenger`, the findings of Copilot and of the `second-finder`
+   go to the challenger for their family. Write one file for each
+   challenger, one finding per line, with no author and no confidence:
    `F<n> | <path>:<line at head> | <class> | <what> | <requested change> | <evidence>`.
-2. Start one `reviewer` agent for each challenger model, with the `model`
-   field of the `subagent` task. Its brief names the findings file, the
-   head and the base of the change, the read commands
+   Keep the list of the source of each `F<n>` outside these files.
+2. Start one `reviewer` agent for each file, with the `model` field of
+   the `subagent` task. Its brief names its findings file, the head and
+   the base of the change, the read commands
    (`git -C <repo> show <head>:<path>`, the diff without `vendor/`), and
    the issue and pull request text. It reads no GitHub, no web, and no
-   other review notes. It gives one verdict for each finding:
+   other review notes. It gives one verdict for each finding of its file:
    - `confirm`: the claim holds in the code.
    - `refute`: the code shows that the claim is wrong.
    - `no-trigger`: the state cannot occur (name the precondition and the
@@ -115,21 +118,27 @@ Steps:
    lag, a replica that fails during an operation) is not a `no-trigger`.
    The challenger can add a new finding only when it is a blocking
    defect with a trigger and a wrong result.
-3. Act on each verdict:
-   - `confirm`: fix it (class B).
-   - `smaller-fix`: fix it with the smaller change.
+3. Decide each finding yourself before you act on it. Read the code again
+   for each verdict that is not `confirm`. Use your own reason from the
+   code (a line, a guard, an invariant, a sentence of the issue). "The
+   challenger disagreed" is not a reason. When the challenger is wrong and
+   you can show why, keep the finding. Check a new finding of the
+   challenger in the code before you accept it.
+4. Act on your decision:
+   - `confirm`: when the fix meets each class B rule of
+     `skill://copilot-pr-review` step 2 and the story-shape rule above,
+     it is class B: fix it. If not, it is class C.
+   - `smaller-fix`: as `confirm`, with the smaller change.
    - `refute`, `no-trigger`: no code; a reply with the evidence (class A).
-   - `downgrade`: no code; one line in the ticket. A downgrade never drops
-     a finding of the classes name or text: such a finding stays.
-4. A finding that removes or simplifies code does not go to the
+   - `downgrade`: no code; one line in the ticket, and for a Copilot
+     thread a class A reply with the reason. A downgrade never drops a
+     finding of the classes name or text: such a finding keeps its class.
+5. A finding that removes or simplifies code does not go to the
    challenger. When the author disagrees with one, it goes to the user.
-5. The final decision is yours, with your own reason from the code (a
-   line, a guard, an invariant, a sentence of the issue). "The challenger
-   disagreed" is not a reason. When the challenger is wrong and you can
-   show why, keep the finding. Check a new finding of the challenger in
-   the code before you accept it.
-6. Write one line into the ticket `## Comments`:
-   `Challenge <repository> tree <first 8 digits of git rev-parse HEAD^{tree}>: <n> add findings, <c> confirm, <s> smaller-fix, <r> refute, <t> no-trigger, <d> downgrade`.
+6. Write one line into the ticket `## Comments`, with the tree of the head
+   that the challengers read
+   (`git -C <repo> rev-parse <reviewed head>^{tree}`, first 8 digits):
+   `Challenge <repository> tree <id>: <n> add findings, <c> confirm, <s> smaller-fix, <r> refute, <t> no-trigger, <d> downgrade`.
 
 ## Commits and push
 
