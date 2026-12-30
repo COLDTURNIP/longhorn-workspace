@@ -368,6 +368,34 @@ expect "size inside the Shape budget" 0 "Shape budget about 40" --repo "$r" --re
 printf 'Review x tree %s: ok\n' "$tree" > "$TMP/size-ticket3.md"
 expect "size notes a ticket with no Shape line" 0 "note: no Shape: line" --repo "$r" --review "$TMP/size-ticket3.md"
 
+# Remote: origin is read with git ls-remote. A tip with a commit of another
+# committer that HEAD does not contain fails; a tip of own commits passes.
+r=$TMP/remote; new_repo "$r"
+git init -q --bare "$TMP/remote-origin.git"
+git -C "$r" remote add origin "$TMP/remote-origin.git"
+printf 'a\n' > "$r/new.txt"
+commit "$r" "feat: add new" "longhorn/longhorn-1
+
+$SOB"
+expect "remote passes a branch that origin does not have" 0 "remote        ok   origin/master does not exist" --repo "$r"
+git -C "$r" push -q origin master
+printf 'b\n' >> "$r/new.txt"
+commit "$r" "fix: grow" "longhorn/longhorn-1
+
+$SOB"
+expect "remote passes an own tip" 0 "remote        ok   origin/master" --repo "$r"
+# A reviewer pushes a commit from another clone.
+git clone -q "$TMP/remote-origin.git" "$TMP/remote-reviewer"
+printf 'c\n' > "$TMP/remote-reviewer/reviewer.txt"
+git -C "$TMP/remote-reviewer" add -A
+git -C "$TMP/remote-reviewer" -c user.email=reviewer@example.com -c user.name=Reviewer commit -q -m "fix: reviewer" -m "longhorn/longhorn-1
+
+$SOB"
+git -C "$TMP/remote-reviewer" push -q origin master
+expect "remote fails when the origin tip is not fetched" 1 "which this checkout does not have" --repo "$r"
+git -C "$r" fetch -q origin
+expect "remote fails when origin has a commit of another committer" 1 "commits of another committer" --repo "$r"
+
 if [ "$fails" -ne 0 ]; then
   printf '%s test(s) failed\n' "$fails"
   exit 1

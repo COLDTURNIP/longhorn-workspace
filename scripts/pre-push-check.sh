@@ -32,12 +32,16 @@
 #                 vendor/, the change since the last push of the branch
 #                 (origin/<branch> of a branch or jj bookmark at HEAD), and
 #                 the line budget of the "Shape:" line of the --review file
+#   remote        the branch tip on origin (git ls-remote) holds no commit
+#                 of another committer that HEAD does not contain, so a
+#                 force-push keeps the work of a reviewer who pushed to the
+#                 branch; skip when origin or a branch at HEAD is missing
 # Every gate runs; the summary lists each result. A note does not fail a gate.
 # Exit status: 0 all gates pass, 1 a gate failed, 2 usage or environment error.
 
 set -euo pipefail
 
-usage() { sed -n '5,35p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
+usage() { sed -n '5,39p' "${BASH_SOURCE[0]}" | cut -c3- >&2; exit 2; }
 
 repo="" base_arg="" review_file="" no_review=""
 while [ $# -gt 0 ]; do
@@ -321,6 +325,39 @@ if [ -n "$review_file" ] && [ -f "$review_file" ]; then
   fi
 fi
 record size ok "notes only: $size_detail"
+
+# Remote: a force-push replaces the branch on origin. jj imports a commit
+# that a reviewer pushed as the origin position, so --force-with-lease does
+# not stop it. Read the tip from origin itself.
+section "remote"
+remote_branch=""
+for b in $(g for-each-ref --points-at HEAD --format='%(refname:short)' refs/heads); do
+  remote_branch=$b; break
+done
+if ! g remote get-url origin >/dev/null 2>&1; then
+  record remote skip "no origin remote"
+elif [ -z "$remote_branch" ]; then
+  record remote skip "no branch or jj bookmark at HEAD"
+elif ! remote_tip=$(timeout 60 git -C "$top" ls-remote origin "refs/heads/$remote_branch" 2>/dev/null | cut -f1); then
+  record remote FAIL "cannot read origin/$remote_branch (git ls-remote); approve the SSH key, then run again"
+elif [ -z "$remote_tip" ]; then
+  record remote ok "origin/$remote_branch does not exist: first push"
+elif [ "$remote_tip" = "$head" ]; then
+  record remote ok "origin/$remote_branch is at HEAD"
+elif ! g cat-file -e "$remote_tip^{commit}" 2>/dev/null; then
+  record remote FAIL "origin/$remote_branch is at ${remote_tip:0:12}, which this checkout does not have; fetch it and compare before the push"
+else
+  me=$(g config user.email 2>/dev/null || true)
+  [ -n "$me" ] || me=$(jj -R "$top" config get user.email 2>/dev/null || true)
+  others=$(g log --format='%h %ce %s' "$head..$remote_tip" | awk -v me="$me" '$2 != me')
+  if [ -n "$others" ]; then
+    printf 'origin/%s (%s) has commits of another committer that HEAD does not contain:\n%s\n' \
+      "$remote_branch" "${remote_tip:0:12}" "$others"
+    record remote FAIL "origin/$remote_branch has commits of another committer; rebase onto them or ask the user"
+  else
+    record remote ok "origin/$remote_branch (${remote_tip:0:12}) holds only own commits"
+  fi
+fi
 
 printf '\n== summary\n'
 printf '%s\n' "${results[@]}"
