@@ -38,7 +38,11 @@ query='query($o:String!,$r:String!,$n:Int!,$after:String){repository(owner:$o,na
   reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path line originalLine
     comments(first:100){nodes{databaseId author{login} path line originalLine outdated createdAt replyTo{databaseId} body}}}}}}}'
 
-threads='[]'; after=""; header=""
+# The pages go to a file: a jq argument holds at most 128 KiB, and a long
+# pull request has more thread text than that.
+pages=$(mktemp)
+trap 'rm -f -- "$pages"' EXIT
+after=""; header=""
 while :; do
   args=(-f query="$query" -F o="$owner" -F r="$name" -F n="$number")
   [ -n "$after" ] && args+=(-f after="$after")
@@ -47,11 +51,12 @@ while :; do
   jq -e '.data.repository.pullRequest != null' >/dev/null <<<"$json" ||
     { echo "pr-threads: no pull request $owner/$name#$number" >&2; exit 2; }
   [ -n "$header" ] || header=$(jq -c '.data.repository.pullRequest | {url, headRefOid}' <<<"$json")
-  threads=$(jq -c --argjson acc "$threads" '$acc + .data.repository.pullRequest.reviewThreads.nodes' <<<"$json")
+  jq -c '.data.repository.pullRequest.reviewThreads.nodes' <<<"$json" >>"$pages"
   [ "$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage' <<<"$json")" = true ] || break
   after=$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor' <<<"$json")
 done
 
+threads=$(jq -cs 'add // []' "$pages")
 report=$(jq -r --argjson pr "$header" '
   def flag(c; t; f): if c then t else f end;
   length as $total
