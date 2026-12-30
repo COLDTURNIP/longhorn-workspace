@@ -17,6 +17,12 @@ installed on this host, so translate Vagrant instructions with the table below.
   The ignored `tool/incus/cluster.yml` holds the user's current choice.
 - `tool/incus/README.md`: lifecycle, networking, access, and teardown details.
 - `cd tool/incus && mise tasks`: the available tasks.
+- `tool/incus` is its own Git and jj repository, outside the workspace
+  repository (the workspace `.gitignore` excludes `tool/*`). Commit a lab
+  fix there with `jj commit <files>`, and ask before a push. To restore a
+  file from an earlier revision, write
+  `jj file show -r <rev> <path>` to a file in `/tmp`, compare it, then
+  copy it back: the workspace `git show HEAD:tool/...` has no such file.
 
 ## Environment
 

@@ -35,6 +35,7 @@ Produce a verification plan that a QA engineer can execute without reconstructin
 5. Write each scenario in the required Given-When-Then sequence.
 6. Add cleanup, failure evidence, and explicit overall pass/fail criteria.
 7. Apply every item in the Review checklist.
+8. Offer a live check before the hand-off: propose to the user one run of the plan on the workspace test cluster (`skill://incus-test-cluster`) or on another real cluster. A run finds wrong premises that a reading of the code misses, such as a frontend that CSI rejects or a field that the UI shows only later. Run it only after the user agrees, and fix each plan defect that it finds.
 
 Completion criterion: a QA engineer can start from the declared environment, run every command in order, and determine pass or fail from stated predicates.
 
