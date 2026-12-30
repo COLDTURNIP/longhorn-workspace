@@ -44,12 +44,6 @@ A new line uses the form that upstream already uses for the same thing when
 both give the same result (a listen address `:<port>`, a `string` setting
 value); a conversion to another type and back is a finding.
 
-## Reviewer intent
-
-When a reviewer points at existing code, read the request as "use that
-code", not only "move this code". Check the fix against this before the
-reply: the diff must remove the duplicate, not relocate it.
-
 ## Smallest diff
 
 The diff holds only what the ticket needs. Compare each changed upstream
@@ -91,6 +85,10 @@ option type, check, and test hook has a user. Find the user with `git grep`
 in the repository and in the sibling repositories that vendor it.
 
 - Nothing reads it, or only a test reads it: finding, remove it.
+- A degree of freedom that no input uses: a parameter that every caller
+  gives the same value. Finding, remove it. Count the callers with
+  `git grep` in the repository and in the sibling repositories that vendor
+  it.
 - `FooWithX` next to `Foo`: when no other repository calls `Foo`, the
   finding is "add the parameter to `Foo`". When another repository calls
   `Foo`, `Foo` stays as a wrapper and gets a `Deprecated:` paragraph.
@@ -99,11 +97,11 @@ in the repository and in the sibling repositories that vendor it.
   and names one concept stays.
 - The same logic in two or more places: finding, extract it into one
   function.
-- A function that does work that its name does not say: finding, split it.
 - New code uses the direct form: less nesting, and cases of the same kind
-  in one group. Upstream lines stay as "Smallest diff" says. A finding that
-  proposes a shorter form states the inputs for which the two forms give
-  the same result.
+  in one group, in one form. A helper for one case of a switch whose other
+  cases are inline is a finding. Upstream lines stay as "Smallest diff"
+  says. A finding that proposes a shorter form states the inputs for which
+  the two forms give the same result.
 - A check for a state that another check already prevents: finding; name
   that check.
 - A value that one path computes two times: finding, compute it one time
@@ -156,15 +154,27 @@ is a finding. Then check:
   function.
 - Table: the cases of one function are rows of one table with `name`, the
   inputs, and `want...` / `wantErr` fields. Each row states its input and
-  its expected result. Loops that generate the cases are a finding. Two
-  cases with the same setup are one case that checks all the results.
+  its expected result. Loops that generate the cases are a finding. Each
+  row is a degree of freedom of the table: it takes a branch, or a side of
+  a boundary (a version check, a limit), that no other row takes. At a
+  boundary, keep one row for each choice of a user-facing value (each value
+  of a setting) on each side, to show that each choice passes it. Away
+  from a boundary, a row that only swaps an input on which the code does
+  not branch is a finding. Two cases with the same setup are one case that
+  checks all the results.
+- Setup: each value of the setup changes the result of a row. A value
+  whose removal leaves every row with the same result (a constant that the
+  code only compares with another empty value) is a finding.
 - Seam: the test calls the production function that passes the value on. A
   test that replaces that function with test code, or that calls a
   constructor when a server method or a command wires the value, is a
   finding.
 - One owner: a case that checks the behavior of another package (its
   parser, its validator) belongs to that package. A case that another test
-  already proves is a finding.
+  already proves is a finding: search the tests of the package at the base
+  for the function under test (`git grep -n '<function>' <base> --
+  '*_test.go'`). A new test of a function that the change only calls, and
+  does not change, is a finding.
 - A test of a constant, of a version number, of a type conversion, or of a
   field that only tests read is a finding.
 
@@ -190,9 +200,16 @@ is a finding. Then check:
   object (for example the name of the volume and of the node).
 - A condition that is not obvious, and a known limit, get a one-line comment
   that says why.
-- A new name is clearly different from the nearest existing name, and says
-  what the thing is to its caller. A setting name says what the user
-  selects; a word that hides a strict behavior ("preferred") is a finding.
+- A new name is clearly different from the nearest existing name, and
+  each of its words is true of the code: the source that it names
+  (`FromSetting`) is the source that the function reads, the kind of value
+  (`DataEngineIP`) is the kind that it returns, and the object
+  (`DataEngine`) covers each object that uses it. A function that does
+  work that its name does not say is a finding: split it. A setting name
+  says what the user selects; a word that hides a strict behavior
+  ("preferred") is a finding. When the change renames a user-facing name,
+  each identifier that the change adds uses the new word:
+  `git diff <base>..<head> -- . ':!vendor' | grep '^+' | grep -i '<old word>'`.
 - A sentence in the commit message or in the pull request body that says
   what the code does is a claim. Check each claim against the diff; a false
   claim is a finding.
@@ -317,3 +334,8 @@ An empty section says what the axis checked.
   `repo/AGENTS.md`): `Consolidation <repository> tree <first 8 digits of the
   tree id>: <before> -> <after> changed lines, <result>`. Also check that
   each ticket of the pull request has its Trim line.
+- **Under human review**: before each push to a pull request that a human
+  reviews, also a push that only applies suggestions, run the Subtraction
+  axis on the full diff (`<base>..<head>`). Its removal candidates are
+  findings, as in the consolidation. A pull request that was in human
+  review before its consolidation gets the consolidation at the next push.

@@ -158,10 +158,22 @@ Steps:
 ## Human review round
 
 - Read every pull request in the `Tracked:` line of `STATUS.md`.
-- Read a pointer to existing code as `Reviewer intent` in
-  `docs/agents/review-standards.md` describes.
+- Read each reviewer request as "Reviewer intent" below describes.
 - The sweep covers the feature commits of each pull request
   (`<base>..<head>`, without the `DO NOT MERGE` commits).
 - Write each draft reply to `ticket/<folder>/drafts/`; the user posts it.
 - Add each new class to `docs/agents/review-standards.md` as one sentence,
   and commit the workspace.
+
+### Reviewer intent
+
+- When a reviewer points at existing code, read the request as "use that
+  code", not only "move this code". The fix removes the duplicate; it does
+  not relocate it.
+- In a suggestion block, the request is the stated reason and the lines
+  that the block changes. The lines that the block keeps unchanged are not
+  a decision of the reviewer.
+- Before you propose a change or a reply that disagrees on a pull request
+  under human review, list the earlier threads of each reviewer on the
+  same code, with their ids and their direction. A proposal against one of
+  them names that thread and the new fact that changes it.
